@@ -285,7 +285,7 @@ class DateParser {
             'week' || 'weeks' => 7 * 86400.0,
             'day' || 'days' => 86400.0,
             'hour' || 'hours' || 'hr' || 'hrs' || 'h' => 3600.0,
-            'minute' || 'minutes' || 'min' || 'mins' => 60.0,
+            'minute' || 'minutes' || 'min' || 'mins' || 'm' => 60.0,
             _ => 1.0,
           };
     }

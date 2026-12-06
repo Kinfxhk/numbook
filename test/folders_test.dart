@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:tallynote/data/document.dart';
 import 'package:tallynote/main.dart';
 import 'package:tallynote/ui/editor_view.dart';
+import 'package:tallynote/ui/sidebar.dart';
 
 void main() {
   const key = 'tallynote.sheets.v1';
@@ -153,5 +154,73 @@ void main() {
     expect(store.sheets.single.title, 'Old');
     expect(store.folders, isEmpty);
     expect(store.sheets.single.folderId, isNull);
+  });
+
+  testWidgets('deleting a sheet via sidebar menu prunes its tab and offers undo', (
+    tester,
+  ) async {
+    final seed = jsonEncode({
+      'v': 2,
+      'folders': <Map<String, Object?>>[],
+      'sheets': [
+        {
+          'id': 's1',
+          'title': 'Alpha',
+          'content': '1+1',
+          'folderId': null,
+          'updated': '2026-10-30T00:00:00.000Z',
+        },
+        {
+          'id': 's2',
+          'title': 'Beta',
+          'content': '2+2',
+          'folderId': null,
+          'updated': '2026-10-30T00:01:00.000Z',
+        },
+        {
+          'id': 's3',
+          'title': 'Gamma',
+          'content': '3+3',
+          'folderId': null,
+          'updated': '2026-10-30T00:02:00.000Z',
+        },
+      ],
+    });
+    SharedPreferences.setMockInitialValues({
+      key: seed,
+      'tallynote.active.v1': 's1',
+      'tallynote.showTabs': true,
+    });
+
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(const TallynoteApp());
+    await tester.pump(const Duration(milliseconds: 60));
+    await tester.pump(const Duration(milliseconds: 60));
+
+    Finder inSidebar(String title) => find.descendant(
+      of: find.byType(Sidebar),
+      matching: find.text(title),
+    );
+
+    await tester.tap(inSidebar('Alpha'));
+    await tester.pump(const Duration(milliseconds: 60));
+    await tester.tap(inSidebar('Beta'));
+    await tester.pump(const Duration(milliseconds: 60));
+    await tester.tap(inSidebar('Gamma'));
+    await tester.pump(const Duration(milliseconds: 60));
+    expect(find.byIcon(Icons.close), findsNWidgets(3));
+
+    await tester.longPress(inSidebar('Beta'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Delete sheet'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Beta'), findsNothing);
+    expect(find.text('Untitled'), findsNothing);
+    expect(find.byIcon(Icons.close), findsNWidgets(2));
+    expect(find.text('Undo'), findsOneWidget);
   });
 }

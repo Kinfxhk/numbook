@@ -555,7 +555,7 @@ class _SidebarState extends State<Sidebar> {
         ),
       ),
     );
-    if (action == null) return;
+    if (action == null || !mounted) return;
     if (action == 'rename') {
       final name = await _prompt(
         T.of(locale, 'renameSheet'),
@@ -566,7 +566,7 @@ class _SidebarState extends State<Sidebar> {
     } else if (action == 'pin') {
       _store.togglePin(s.id);
     } else if (action == 'delete') {
-      _store.delete(s.id);
+      _deleteSheet(s);
     } else {
       _store.moveSheet(s.id, action == 'none' ? null : action);
     }

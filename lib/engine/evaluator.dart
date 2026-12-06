@@ -152,6 +152,9 @@ class Evaluator {
       if (l is MoneyValue && r is PercentValue) {
         return MoneyValue(l.value * r.ratio, l.currency);
       }
+      if (l is PercentValue && r is MoneyValue) {
+        return MoneyValue(l.ratio * r.value, r.currency);
+      }
       return const ErrorValue('cannot multiply');
     }
 
@@ -246,7 +249,12 @@ class Evaluator {
       return DurationValue(l.seconds + sign * r.seconds);
     }
     if (l is DurationValue && r is NumValue) {
-      return DurationValue(l.seconds + sign * r.value);
+      if (r.unit == null) {
+        return DurationValue(l.seconds + sign * r.value);
+      }
+      final d = _asDuration(r);
+      if (d == null) return null;
+      return DurationValue(l.seconds + sign * d);
     }
 
     return null;
@@ -385,12 +393,17 @@ class Evaluator {
             : NumValue(v.abs());
       case 'log':
         final v = n(0);
-        if (v == null) return const ErrorValue('log needs a number');
-        return NumValue(
-          args.length > 1
-              ? math.log(v) / math.log(n(1)!)
-              : math.log(v) / math.ln10,
-        );
+        if (v == null || !v.isFinite || v <= 0) {
+          return const ErrorValue('log needs a number');
+        }
+        if (args.length > 1) {
+          final base = n(1);
+          if (base == null || !base.isFinite || base <= 0 || base == 1) {
+            return const ErrorValue('log needs a number');
+          }
+          return NumValue(math.log(v) / math.log(base));
+        }
+        return NumValue(math.log(v) / math.ln10);
       case 'ln':
         final v = n(0);
         return v == null
@@ -415,16 +428,32 @@ class Evaluator {
         return NumValue(math.atan(n(0) ?? 0));
       case 'round':
         final v = n(0);
-        if (v == null) return const ErrorValue('round needs a number');
-        final dp = args.length > 1 ? (n(1) ?? 0).round() : 0;
+        if (v == null || !v.isFinite) {
+          return const ErrorValue('round needs a number');
+        }
+        var dp = 0;
+        if (args.length > 1) {
+          final rawDp = n(1);
+          if (rawDp == null || !rawDp.isFinite) {
+            return const ErrorValue('round needs a number');
+          }
+          dp = rawDp.round();
+        }
         final f = math.pow(10, dp).toDouble();
+        if (!f.isFinite || f == 0) {
+          return const ErrorValue('round needs a number');
+        }
         return NumValue((v * f).roundToDouble() / f);
       case 'ceil':
         return NumValue((n(0) ?? 0).ceilToDouble());
       case 'floor':
         return NumValue((n(0) ?? 0).floorToDouble());
       case 'fact':
-        final v = (n(0) ?? 0).round();
+        final raw = n(0);
+        if (raw == null || !raw.isFinite) {
+          return const ErrorValue('fact needs a number');
+        }
+        final v = raw.round();
         if (v < 0 || v > 170) return const ErrorValue('factorial out of range');
         var r = 1.0;
         for (var i = 2; i <= v; i++) {

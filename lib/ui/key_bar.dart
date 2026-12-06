@@ -61,11 +61,10 @@ class _KeyBarState extends State<KeyBar> {
       widget.controller.deleteBack();
       return;
     }
-    // a word chip ends in a space: `5000` `usd` `to` `hkd` must read
-    // "5000usd to hkd", or the engine sees one word called usdtohkd
-    final word = _wordPage && key.length > 1;
+    // Every word-page chip ends in a space (including 1-character `兌`), so
+    // `5000` `usd` `兌` `hkd` reads "5000usd 兌 hkd" instead of gluing words.
     widget.controller.insertAtCaret(
-      key == '↵' ? '\n' : (word ? '$key ' : key),
+      key == '↵' ? '\n' : (_wordPage ? '$key ' : key),
     );
   }
 

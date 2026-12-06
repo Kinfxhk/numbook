@@ -90,136 +90,151 @@ class McpServer {
       return _error(id, -32602, 'Invalid params: missing tool name');
     }
 
-    final preset = (args['format'] as String?)?.toLowerCase() == 'eu'
-        ? 'eu'
-        : 'us';
-    final yen = (args['yen'] as String?)?.toUpperCase() == 'CNY'
-        ? 'CNY'
-        : 'JPY';
-    final strict = args['strict'] is bool ? args['strict'] as bool : true;
-    final dp = args['dp'] is int ? args['dp'] as int : null;
-    final fmt = NumberFormat.ofPreset(preset, yen: yen);
+    try {
+      final preset = (args['format'] as String?)?.toLowerCase() == 'eu'
+          ? 'eu'
+          : 'us';
+      final yen = (args['yen'] as String?)?.toUpperCase() == 'CNY'
+          ? 'CNY'
+          : 'JPY';
+      final defaultStrict = name != 'eval_sheet';
+      final strict = args['strict'] is bool
+          ? args['strict'] as bool
+          : defaultStrict;
+      final dp = args['dp'] is int ? args['dp'] as int : null;
+      final fmt = NumberFormat.ofPreset(preset, yen: yen);
 
-    Map<String, double>? customRates;
-    if (args['rates'] is Map) {
-      customRates = <String, double>{'USD': 1.0};
-      (args['rates'] as Map).forEach((k, v) {
-        if (k is String && v is num) {
-          customRates![k.toUpperCase()] = v.toDouble();
-        }
-      });
-    }
+      Map<String, double>? customRates;
+      if (args['rates'] is Map) {
+        customRates = <String, double>{'USD': 1.0};
+        (args['rates'] as Map).forEach((k, v) {
+          if (k is String && v is num) {
+            customRates![k.toUpperCase()] = v.toDouble();
+          }
+        });
+      }
 
-    final engine = SheetEngine(
-      strict: strict,
-      format: fmt,
-      now: fixedNow,
-      rates: customRates,
-    );
+      final engine = SheetEngine(
+        strict: strict,
+        format: fmt,
+        now: fixedNow,
+        rates: customRates,
+      );
 
-    switch (name) {
-      case 'calc':
-        final expr = args['expression'];
-        if (expr is! String || expr.trim().isEmpty) {
-          return _toolResult(
-            {'error': 'expression is required'},
-            isError: true,
-          )..['id'] = id;
-        }
-        final clean = stripInlineMarkers(expr);
-        final r = engine.evaluate([clean]).single;
-        final display = r.value != null && !r.engineError && dp != null
-            ? formatValue(r.value!, decimals: dp, format: fmt)
-            : r.display;
-        final payload = {
-          'input': expr,
-          'display': display,
-          'value': valueToJson(r.value),
-          'steps': display != null ? engine.explain(clean) : const <String>[],
-          'error': r.error,
-        };
-        return _result(
-          id,
-          _toolBody(payload, isError: display == null && r.error != null),
-        );
-
-      case 'eval_sheet':
-        final rawLines = args['lines'];
-        final lines = switch (rawLines) {
-          List l => l.map((e) => '$e').toList(),
-          String s => s.split('\n'),
-          _ => null,
-        };
-        if (lines == null) {
-          return _error(id, -32602, 'eval_sheet requires `lines` (string or array)');
-        }
-        final includeTotal = args['total'] == true;
-        final cleanLines = [
-          ...lines.map(stripInlineMarkers),
-          if (includeTotal) 'grand total',
-        ];
-        final results = engine.evaluate(cleanLines);
-        final rows = <Map<String, Object?>>[];
-        for (var i = 0; i < results.length; i++) {
-          final r = results[i];
+      switch (name) {
+        case 'calc':
+          final expr = args['expression'];
+          if (expr is! String || expr.trim().isEmpty) {
+            return _toolResult(
+              {'error': 'expression is required'},
+              isError: true,
+            )..['id'] = id;
+          }
+          final clean = stripInlineMarkers(expr);
+          final r = engine.evaluate([clean]).single;
           final display = r.value != null && !r.engineError && dp != null
               ? formatValue(r.value!, decimals: dp, format: fmt)
               : r.display;
-          rows.add({
-            'line': i + 1,
-            'input': i < lines.length ? lines[i] : 'grand total',
+          final payload = {
+            'input': expr,
             'display': display,
             'value': valueToJson(r.value),
+            'steps': display != null ? engine.explain(clean) : const <String>[],
             'error': r.error,
-          });
-        }
-        return _result(id, _toolBody({'lines': rows}));
+          };
+          return _result(
+            id,
+            _toolBody(payload, isError: display == null && r.error != null),
+          );
 
-      case 'convert':
-        final amount = args['amount'];
-        final to = args['to'];
-        if (amount is! String || to is! String || to.trim().isEmpty) {
-          return _error(id, -32602, 'convert requires `amount` and `to` strings');
-        }
-        final expr = '${stripInlineMarkers(amount).trim()} in ${to.trim()}';
-        final r = engine.evaluate([expr]).single;
-        final display = r.value != null && !r.engineError && dp != null
-            ? formatValue(r.value!, decimals: dp, format: fmt)
-            : r.display;
-        final failed = display == null;
-        return _result(
-          id,
-          _toolBody(
-            {
-              'expression': expr,
+        case 'eval_sheet':
+          final rawLines = args['lines'];
+          final lines = switch (rawLines) {
+            List l => l.map((e) => '$e').toList(),
+            String s => s.split('\n'),
+            _ => null,
+          };
+          if (lines == null) {
+            return _error(
+              id,
+              -32602,
+              'eval_sheet requires `lines` (string or array)',
+            );
+          }
+          final includeTotal = args['total'] == true;
+          final cleanLines = [
+            ...lines.map(stripInlineMarkers),
+            if (includeTotal) 'grand total',
+          ];
+          final results = engine.evaluate(cleanLines);
+          final rows = <Map<String, Object?>>[];
+          for (var i = 0; i < results.length; i++) {
+            final r = results[i];
+            final display = r.value != null && !r.engineError && dp != null
+                ? formatValue(r.value!, decimals: dp, format: fmt)
+                : r.display;
+            rows.add({
+              'line': i + 1,
+              'input': i < lines.length ? lines[i] : 'grand total',
               'display': display,
               'value': valueToJson(r.value),
-              'steps': failed ? const <String>[] : engine.explain(expr),
-              'error': failed ? (r.error ?? 'unsupported conversion') : null,
-            },
-            isError: failed,
-          ),
-        );
+              'error': r.error,
+            });
+          }
+          return _result(id, _toolBody({'lines': rows}));
 
-      case 'explain':
-        final expr = args['expression'];
-        if (expr is! String || expr.trim().isEmpty) {
-          return _error(id, -32602, 'explain requires `expression`');
-        }
-        final clean = stripInlineMarkers(expr);
-        final r = engine.evaluate([clean]).single;
-        return _result(
-          id,
-          _toolBody({
-            'input': expr,
-            'display': r.display,
-            'steps': engine.explain(clean),
-            'error': r.error,
-          }, isError: r.display == null && r.error != null),
-        );
+        case 'convert':
+          final amount = args['amount'];
+          final to = args['to'];
+          if (amount is! String || to is! String || to.trim().isEmpty) {
+            return _error(
+              id,
+              -32602,
+              'convert requires `amount` and `to` strings',
+            );
+          }
+          final expr = '${stripInlineMarkers(amount).trim()} in ${to.trim()}';
+          final r = engine.evaluate([expr]).single;
+          final display = r.value != null && !r.engineError && dp != null
+              ? formatValue(r.value!, decimals: dp, format: fmt)
+              : r.display;
+          final failed = display == null;
+          return _result(
+            id,
+            _toolBody(
+              {
+                'expression': expr,
+                'display': display,
+                'value': valueToJson(r.value),
+                'steps': failed ? const <String>[] : engine.explain(expr),
+                'error': failed ? (r.error ?? 'unsupported conversion') : null,
+              },
+              isError: failed,
+            ),
+          );
 
-      default:
-        return _error(id, -32601, 'Unknown tool: $name');
+        case 'explain':
+          final expr = args['expression'];
+          if (expr is! String || expr.trim().isEmpty) {
+            return _error(id, -32602, 'explain requires `expression`');
+          }
+          final clean = stripInlineMarkers(expr);
+          final r = engine.evaluate([clean]).single;
+          return _result(
+            id,
+            _toolBody({
+              'input': expr,
+              'display': r.display,
+              'steps': engine.explain(clean),
+              'error': r.error,
+            }, isError: r.display == null && r.error != null),
+          );
+
+        default:
+          return _error(id, -32601, 'Unknown tool: $name');
+      }
+    } on Object catch (e) {
+      return _error(id, -32603, 'Internal error: $e');
     }
   }
 
@@ -271,7 +286,11 @@ class McpServer {
         final resp = handleMessage(Map<String, Object?>.from(decoded));
         if (resp != null) out.writeln(jsonEncode(resp));
       } on FormatException catch (e) {
-        out.writeln(jsonEncode(_error(null, -32700, 'Parse error: ${e.message}')));
+        out.writeln(
+          jsonEncode(_error(null, -32700, 'Parse error: ${e.message}')),
+        );
+      } on Object catch (e) {
+        out.writeln(jsonEncode(_error(null, -32603, 'Internal error: $e')));
       }
     }
   }

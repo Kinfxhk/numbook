@@ -155,11 +155,16 @@ double measureAnswerText(String text, TextStyle style, TextScaler scaler) {
     textDirection: TextDirection.ltr,
     textScaler: scaler,
     maxLines: 1,
-  )..layout();
-  // Glyph advances and the theme's letter spacing can land a fraction of a
-  // pixel over the painter width. Ceil so the row is never shorter than the
-  // text it holds; the shared decimal x is still the head box's right edge.
-  return painter.width.ceilToDouble();
+  );
+  try {
+    painter.layout();
+    // Glyph advances and the theme's letter spacing can land a fraction of a
+    // pixel over the painter width. Ceil so the row is never shorter than the
+    // text it holds; the shared decimal x is still the head box's right edge.
+    return painter.width.ceilToDouble();
+  } finally {
+    painter.dispose();
+  }
 }
 
 /// The answer cell. Every aligning row shares [AnswerColumnMetrics.headW]

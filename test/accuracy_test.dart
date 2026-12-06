@@ -259,4 +259,11 @@ void main() {
     expect(one('1/2'), '0.5');
     expect(one('100/4'), '25');
   });
+
+  test('scientific notation formatting never doubles a minus sign', () {
+    expect(formatNumber(-1e16), '-1e+16');
+    expect(formatNumber(-2e-7), '-2e-7');
+    expect(formatNumber(1e16), '1e+16');
+    expect(formatNumber(1e16).startsWith('-'), isFalse);
+  });
 }

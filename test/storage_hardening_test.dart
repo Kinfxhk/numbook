@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:tallynote/data/document.dart';
+import 'package:tallynote/data/rates.dart';
 import 'package:tallynote/main.dart';
 import 'package:tallynote/ui/editor_view.dart';
 
@@ -127,5 +128,25 @@ void main() {
     await Future<void>.delayed(Duration.zero);
     await Future<void>.delayed(Duration.zero);
     expect(prefs.getString(_key), damaged, reason: 'refuses to overwrite it');
+    expect(store.saveFailed, isTrue);
+  });
+
+  test('update before load does not create stored key', () async {
+    SharedPreferences.setMockInitialValues({});
+    final store = DocumentStore();
+    final sheet = store.create();
+    store.update(sheet.id, content: 'early edit');
+    await Future<void>.delayed(Duration.zero);
+    await Future<void>.delayed(Duration.zero);
+
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getString(_key), isNull);
+  });
+
+  test('Rates.merge keeps fallback currencies while overriding live ones', () {
+    final merged = Rates.merge(const {'USD': 1, 'HKD': 7.9});
+    expect(merged['TWD'], 32.2);
+    expect(merged['HKD'], 7.9);
+    expect(merged['USD'], 1);
   });
 }

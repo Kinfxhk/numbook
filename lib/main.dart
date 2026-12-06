@@ -199,6 +199,8 @@ class _AppState extends State<TallynoteApp> with WidgetsBindingObserver {
 
   void _onStore() {
     if (!mounted) return;
+    final ids = _store.sheets.map((s) => s.id).toSet();
+    _tabs.removeWhere((id) => !ids.contains(id));
     final id = _store.activeId;
     if (id != null && !_tabs.contains(id)) _tabs.add(id);
     if (_tabs.length > 8) _tabs.removeAt(0);
@@ -715,7 +717,6 @@ class _AppState extends State<TallynoteApp> with WidgetsBindingObserver {
         id: 'save-copy',
         icon: Icons.save_alt,
         label: t('fileSaveCopy'),
-        shortcut: '⌘⇧D',
         keywords: const ['backup', 'save', 'json', 'copy'],
         onRun: _saveCopy,
       ),
@@ -821,6 +822,7 @@ class _AppState extends State<TallynoteApp> with WidgetsBindingObserver {
   }
 
   Future<void> _saveCopy() async {
+    _flush();
     final messenger = ScaffoldMessenger.of(_navKey.currentContext!);
     final l = LocaleScope.of(_navKey.currentContext!);
     final now = DateTime.now();
@@ -842,6 +844,7 @@ class _AppState extends State<TallynoteApp> with WidgetsBindingObserver {
   }
 
   Future<void> _exportAs(String kind) async {
+    _flush();
     final messenger = ScaffoldMessenger.of(_navKey.currentContext!);
     final l = LocaleScope.of(_navKey.currentContext!);
     final now = DateTime.now();
@@ -867,6 +870,7 @@ class _AppState extends State<TallynoteApp> with WidgetsBindingObserver {
   }
 
   Future<void> _print() async {
+    _flush();
     final messenger = ScaffoldMessenger.of(_navKey.currentContext!);
     try {
       await FileActions.printSheets(_store.sheets, _makeEngine());
@@ -1095,7 +1099,9 @@ class _AppState extends State<TallynoteApp> with WidgetsBindingObserver {
       dark: _dark,
       wheelBlocked: _zoomModifier,
       searchFocus: _searchFocus,
-      onClose: wide ? _toggleSidebar : () => Navigator.of(context).maybePop(),
+      onClose: wide
+          ? _toggleSidebar
+          : () => _scaffoldKey.currentState?.closeDrawer(),
     );
 
     final activeSheet = _focused.sheet;

@@ -98,7 +98,7 @@ class SheetEngine {
     this.format = NumberFormat.us,
   }) : units = units ?? UnitRegistry(),
        dates = DateParser(now: now),
-       rates = rates ?? const {'USD': 1, 'HKD': 7.8};
+       rates = rates ?? Map<String, double>.from(defaultExchangeRates);
 
   /// Walks the parsed expression and returns one line per operation, e.g.
   /// ["2.5 + 7.5 = 10", "10 * 1.11 = 11.1", ...]. Empty when the line is a
@@ -152,38 +152,44 @@ class SheetEngine {
       }
     }
 
-    final phraseSteps = _explainPhrase(body, ctx);
-    if (phraseSteps.isNotEmpty) return phraseSteps;
+    try {
+      final phraseSteps = _explainPhrase(body, ctx);
+      if (phraseSteps.isNotEmpty) return phraseSteps;
 
-    // same read-past rule as evaluation, so a line that answers also explains
-    Node? node;
-    for (final candidate in _candidates(body).take(8)) {
-      try {
-        node = Parser.parseExpression(candidate, units, format: format);
-        break;
-      } catch (_) {}
-    }
-    if (node == null) return const [];
-    walk(node);
-    if (steps.length >= 2) return steps;
-    if (steps.length == 1 &&
-        (node is ConvertNode || node is PercentOfNode || node is CallNode)) {
-      if (node is ConvertNode) {
-        final src = ev.eval(node.value);
-        final dstCode = node.unit.id.toUpperCase();
-        if (src is MoneyValue &&
-            rates.containsKey(src.currency) &&
-            rates.containsKey(dstCode)) {
-          final r = rates[dstCode]! / rates[src.currency]!;
-          return [
-            '1 ${src.currency} = ${formatNumber(r, format: format)} $dstCode',
-            steps.single,
-          ];
+      // same read-past rule as evaluation, so a line that answers also explains
+      Node? node;
+      for (final candidate in _candidates(body).take(8)) {
+        try {
+          node = Parser.parseExpression(candidate, units, format: format);
+          break;
+        } on Object {
+          // try next candidate
         }
       }
-      return steps;
+      if (node == null) return const <String>[];
+      walk(node);
+      if (steps.length >= 2) return steps;
+      if (steps.length == 1 &&
+          (node is ConvertNode || node is PercentOfNode || node is CallNode)) {
+        if (node is ConvertNode) {
+          final src = ev.eval(node.value);
+          final dstCode = node.unit.id.toUpperCase();
+          if (src is MoneyValue &&
+              rates.containsKey(src.currency) &&
+              rates.containsKey(dstCode)) {
+            final r = rates[dstCode]! / rates[src.currency]!;
+            return [
+              '1 ${src.currency} = ${formatNumber(r, format: format)} $dstCode',
+              steps.single,
+            ];
+          }
+        }
+        return steps;
+      }
+      return const <String>[];
+    } on Object {
+      return const <String>[];
     }
-    return const [];
   }
 
   List<String> _explainPhrase(String body, EvalContext ctx) {
@@ -580,7 +586,9 @@ class SheetEngine {
           leafAt.sublist(start, current).whereType<Value>().toList(),
         );
         if (v is ErrorValue) return m.group(0)!;
-        return '${m.group(1)}${_literal(v)}';
+        final lit = _literal(v);
+        if (lit == null) return m.group(0)!;
+        return '${m.group(1)}$lit';
       },
     );
 
@@ -642,7 +650,13 @@ class SheetEngine {
       caseSensitive: false,
     ).firstMatch(body);
     if (cond != null) {
-      final ok = _compare(cond.group(1)!, ctx);
+      final ok = _compare(
+        cond.group(1)!,
+        ctx,
+        values: values,
+        sectionStart: sectionStart,
+        current: current,
+      );
       final branch = ok == null ? null : (ok ? cond.group(2)! : cond.group(3)!);
       if (branch != null) {
         return _parseValue(
@@ -1070,14 +1084,16 @@ class SheetEngine {
       (m) {
         final idx = int.parse(m.group(1)!) - 1;
         final v = idx >= 0 && idx < values.length ? values[idx] : null;
-        return v == null ? m.group(0)! : _literal(v);
+        final lit = v == null ? null : _literal(v);
+        return lit ?? m.group(0)!;
       },
     );
     expanded = expanded.replaceAllMapped(
       RegExp(r'\bprev\b', caseSensitive: false),
       (m) {
         final v = ctx.prev;
-        return v == null ? m.group(0)! : _literal(v);
+        final lit = v == null ? null : _literal(v);
+        return lit ?? m.group(0)!;
       },
     );
 
@@ -1128,15 +1144,28 @@ class SheetEngine {
     return !RegExp(r'[0-9+\-*/^%().$,=<>×÷:]').hasMatch(rest);
   }
 
-  String _literal(Value v) {
+  String? _literal(Value v) {
     if (v is NumValue) {
-      return v.unit == null ? '${v.value}' : '${v.value} ${v.unit!.id}';
+      if (!v.value.isFinite) return null;
+      final numText = v.value.toString().replaceAll('.', format.decimal);
+      final body = v.unit == null ? numText : '$numText ${v.unit!.id}';
+      return _needsLiteralParens(numText) ? '($body)' : body;
     }
-    if (v is MoneyValue) return '${v.value} ${v.currency}';
+    if (v is MoneyValue) {
+      if (!v.value.isFinite) return null;
+      final numText = v.value.toString().replaceAll('.', format.decimal);
+      final body = '$numText ${v.currency}';
+      return _needsLiteralParens(numText) ? '($body)' : body;
+    }
     if (v is DateValue) return '${v.date.year}-${v.date.month}-${v.date.day}';
     if (v is PercentValue) return '${v.ratio * 100}%';
-    return '';
+    return null;
   }
+
+  bool _needsLiteralParens(String numText) =>
+      numText.startsWith('-') ||
+      numText.contains('e') ||
+      numText.contains('E');
 
   double? _numOf(Value? v) => v is NumValue ? v.value : null;
 
@@ -1579,28 +1608,63 @@ class SheetEngine {
     };
   }
 
-  bool? _compare(String expr, EvalContext ctx) {
+  bool? _compare(
+    String expr,
+    EvalContext ctx, {
+    required List<Value?> values,
+    required int sectionStart,
+    required int current,
+  }) {
     final m = RegExp(r'^(.*?)\s*(>=|<=|==|!=|>|<)\s*(.*)$').firstMatch(expr);
     if (m == null) return null;
-    final a = _numOf(
-      _parseValue(
-        m.group(1)!.trim(),
-        ctx,
-        values: const [],
-        sectionStart: 0,
-        current: 0,
-      ),
-    );
-    final b = _numOf(
-      _parseValue(
-        m.group(3)!.trim(),
-        ctx,
-        values: const [],
-        sectionStart: 0,
-        current: 0,
-      ),
-    );
-    if (a == null || b == null) return null;
+    Value? evalSide(String side) {
+      try {
+        return _parseValue(
+          side.trim(),
+          ctx,
+          values: values,
+          sectionStart: sectionStart,
+          current: current,
+        );
+      } on Object {
+        return null;
+      }
+    }
+
+    final left = evalSide(m.group(1)!);
+    final right = evalSide(m.group(3)!);
+    if (left == null || right == null) return null;
+
+    double a;
+    double b;
+    if (left is NumValue && right is NumValue) {
+      if (left.unit == null && right.unit == null) {
+        a = left.value;
+        b = right.value;
+      } else if (left.unit != null && right.unit != null) {
+        if (!left.unit!.sameDimension(right.unit!)) return null;
+        final converted = units.convert(right.value, right.unit!, left.unit!);
+        if (converted == null) return null;
+        a = left.value;
+        b = converted;
+      } else {
+        return null;
+      }
+    } else if (left is MoneyValue && right is MoneyValue) {
+      if (left.currency == right.currency) {
+        a = left.value;
+        b = right.value;
+      } else {
+        final from = rates[right.currency];
+        final to = rates[left.currency];
+        if (from == null || to == null) return null;
+        a = left.value;
+        b = right.value / from * to;
+      }
+    } else {
+      return null;
+    }
+
     return switch (m.group(2)) {
       '>' => a > b,
       '<' => a < b,
@@ -1668,16 +1732,31 @@ class SheetEngine {
 
     if (op == 'count') return NumValue(items.length.toDouble());
 
-    if (money.isNotEmpty && nums.isEmpty) {
+    if (money.isNotEmpty && nums.isNotEmpty) {
+      return const ErrorValue('mixed units');
+    }
+
+    if (money.isNotEmpty) {
       final base = money.first.currency;
-      var total = 0.0;
+      final vals = <double>[];
       for (final m in money) {
         final from = rates[m.currency];
         final to = rates[base];
         if (from == null || to == null) return const ErrorValue('no rate');
-        total += m.value / from * to;
+        vals.add(m.currency == base ? m.value : m.value / from * to);
       }
-      return MoneyValue(total, base);
+      final total = vals.fold<double>(0, (a, b) => a + b);
+      switch (op) {
+        case 'sum' || 'total' || 'subtotal':
+          return MoneyValue(total, base);
+        case 'average' || 'avg':
+          return MoneyValue(total / vals.length, base);
+        case 'min':
+          return MoneyValue(vals.reduce((a, b) => a < b ? a : b), base);
+        case 'max':
+          return MoneyValue(vals.reduce((a, b) => a > b ? a : b), base);
+      }
+      return const ErrorValue('unknown aggregate');
     }
 
     if (nums.isEmpty) return const ErrorValue('nothing to sum');

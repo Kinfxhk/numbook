@@ -1,5 +1,10 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:tallynote/engine/dates.dart';
 import 'package:tallynote/engine/engine.dart';
+import 'package:tallynote/engine/evaluator.dart';
+import 'package:tallynote/engine/parser.dart';
+import 'package:tallynote/engine/units.dart';
+import 'package:tallynote/engine/values.dart';
 
 /// Golden cases mirrored from a real Soulver 4.0.4 run, plus Numi-only cases.
 void main() {
@@ -419,5 +424,144 @@ void main() {
 
   test('unit object counting', () {
     expect(one('2 apples + 3 apples'), '5 apples');
+  });
+
+  test('explain handles unresolved words and references without throwing', () {
+    expect(engine.explain('rent * 2'), isEmpty);
+    expect(engine.explain('prev + 1'), isEmpty);
+    expect(engine.explain('(2.5+7.5)*1.11'), hasLength(2));
+    expect(engine.evaluate(['rent = 100', 'rent * 2']).last.display, '200');
+  });
+
+  test('line and prev references preserve EU decimals, negatives, and errors', () {
+    final eu = SheetEngine(
+      now: DateTime(2026, 10, 30, 9),
+      format: NumberFormat.eu,
+    );
+    final euDec = eu.evaluate(['1,234', 'prev + 0']);
+    expect((euDec[1].value as NumValue).value, closeTo(1.234, 1e-9));
+    expect(euDec[1].display, '1,234');
+
+    final euThousand = eu.evaluate(['1000', 'prev + 1']);
+    expect((euThousand[1].value as NumValue).value, 1001);
+    expect(euThousand[1].display, '1.001');
+
+    final euNegPow = eu.evaluate(['-5', 'prev ^ 2']);
+    expect((euNegPow[1].value as NumValue).value, 25);
+
+    final usNegPow = engine.evaluate(['-5', 'prev ^ 2']);
+    expect(usNegPow[1].display, '25');
+
+    final errRef = engine.evaluate(['1/0', 'line 1 + 5']);
+    expect(errRef[1].display, isNull);
+    expect(errRef[1].value, isNull);
+
+    final usMul = engine.evaluate(['1.25', 'prev * 2']);
+    expect(usMul[1].display, '2.5');
+  });
+
+  test('EU function calls disambiguate decimal commas vs argument separators', () {
+    final eu = SheetEngine(
+      now: DateTime(2026, 10, 30, 9),
+      format: NumberFormat.eu,
+    );
+    double numAt(String line) => (eu.evaluate([line]).first.value as NumValue).value;
+
+    expect(numAt('min(1,5; 2,5)'), closeTo(1.5, 1e-9));
+    expect(numAt('sqrt(2,25)'), closeTo(1.5, 1e-9));
+    expect(numAt('pow(2,8)'), 256);
+    expect(numAt('min(1,2)'), 1);
+    expect(numAt('round(3,6)'), 3);
+    expect(numAt('(1,5)+2'), closeTo(3.5, 1e-9));
+  });
+
+  test('money aggregates handle average, min, max, and reject mixed units', () {
+    final avg = engine.evaluate([r'$10', r'$30', 'average']);
+    expect(avg[2].display, r'$20.00');
+    expect((avg[2].value as MoneyValue).value, 20);
+    expect((avg[2].value as MoneyValue).currency, 'USD');
+
+    final minRes = engine.evaluate([r'$10', r'$30', 'min']);
+    expect(minRes[2].display, r'$10.00');
+
+    final maxRes = engine.evaluate([r'$10', r'$30', 'max']);
+    expect(maxRes[2].display, r'$30.00');
+
+    final mixed = engine.evaluate([r'$10', '5', 'sum']);
+    expect(mixed[2].engineError, isTrue);
+    expect(mixed[2].display, isNull);
+  });
+
+  test('parseDuration treats m as minutes and date math applies minutes', () {
+    final dp = DateParser(now: DateTime(2026, 10, 30, 9));
+    expect(dp.parseDuration('5m'), const Duration(minutes: 5));
+    expect(dp.parseDuration('5min'), const Duration(minutes: 5));
+    expect(dp.parseDuration('5s'), const Duration(seconds: 5));
+    expect(dp.parseDuration('2h'), const Duration(hours: 2));
+
+    final nowPlus = engine.evaluate(['now + 5m']).first.value as DateValue;
+    expect(nowPlus.date, DateTime(2026, 10, 30, 9, 5));
+
+    final todayPlus = engine.evaluate(['today + 5m']).first.value as DateValue;
+    expect(todayPlus.date, DateTime(2026, 10, 30, 0, 5));
+  });
+
+  test('evaluator guards log, fact, round, duration addition, percent*money, and currency prefixes', () {
+    expect(one('log(8, 2)'), '3');
+    expect(one('log(100)'), '2');
+    expect(engine.evaluate([r'log(10, $2)']).first.engineError, isTrue);
+    expect(engine.evaluate(['log(-1)']).first.engineError, isTrue);
+    expect(engine.evaluate(['log(10, 1)']).first.engineError, isTrue);
+
+    expect(engine.evaluate(['fact(10^400)']).first.engineError, isTrue);
+    expect(engine.evaluate([r'fact($5)']).first.engineError, isTrue);
+
+    expect(engine.evaluate(['round(10^400)']).first.engineError, isTrue);
+    expect(engine.evaluate(['round(3.14, 10^400)']).first.engineError, isTrue);
+
+    final units = UnitRegistry();
+    final ctx = EvalContext(
+      units: units,
+      now: DateTime(2026, 10, 30, 9),
+      vars: {'d': const DurationValue(3600)},
+    );
+    final ev = Evaluator(ctx);
+    final dPlusHours = ev.eval(Parser.parseExpression('d + 2 hours', units));
+    expect((dPlusHours as DurationValue).seconds, 10800);
+    final dPlusSec = ev.eval(Parser.parseExpression('d + 30', units));
+    expect((dPlusSec as DurationValue).seconds, 3630);
+    final dPlusKg = ev.eval(Parser.parseExpression('d + 5 kg', units));
+    expect(dPlusKg, isA<ErrorValue>());
+
+    expect(one(r'10% * $200'), r'$20.00');
+    expect(one(r'$200 * 10%'), r'$20.00');
+
+    expect((engine.evaluate([r'NZ$100']).first.value as MoneyValue).currency, 'NZD');
+    expect((engine.evaluate([r'AU$100']).first.value as MoneyValue).currency, 'AUD');
+    expect((engine.evaluate([r'CA$100']).first.value as MoneyValue).currency, 'CAD');
+    expect((engine.evaluate([r'MX$100']).first.value as MoneyValue).currency, 'MXN');
+    expect(
+      () => Parser.parseExpression(r'ZZ$100', units),
+      throwsA(isA<ParseError>()),
+    );
+  });
+
+  test('conditional comparisons support line refs, money, and units, and reject mismatches', () {
+    expect(engine.evaluate(['100', 'if line 1 > 50 then 1 else 0'])[1].display, '1');
+    expect(engine.evaluate(['100', 'if prev < 50 then 1 else 0'])[1].display, '0');
+    expect(one(r'if $20 > $10 then 1 else 0'), '1');
+
+    final fx = SheetEngine(
+      now: DateTime(2026, 10, 30, 9),
+      rates: const {'USD': 1, 'HKD': 7.8},
+    );
+    expect(fx.evaluate([r'if $10 > HK$50 then 1 else 0']).first.display, '1');
+    expect(fx.evaluate([r'if $10 > EUR 5 then 1 else 0']).first.display, isNull);
+
+    expect(one('if 2 km > 500 m then 1 else 0'), '1');
+    expect(one('if 1 kg < 500 g then 1 else 0'), '0');
+    expect(one('if 2 km > 5 kg then 1 else 0'), isNull);
+    expect(one('if 5 kg > 3 then 1 else 0'), isNull);
+    expect(one(r'if $10 > 5 then 1 else 0'), isNull);
   });
 }

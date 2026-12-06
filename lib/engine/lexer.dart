@@ -150,12 +150,17 @@ class Lexer {
       }
       if (c == '(') {
         final prev = out.isEmpty ? null : out.last;
-        // `min(` is a call. `2 (` and `times (` are operators, so the paren
-        // only groups and an EU comma inside it stays a decimal mark.
+        final fn = prev != null && prev.type == TokType.word
+            ? prev.text.toLowerCase()
+            : null;
+        // `min(` is a call whose commas separate arguments, unless `;` is
+        // used as the separator or the function only ever takes one argument.
+        // `2 (` and `times (` only group, so an EU comma stays a decimal mark.
         _parenIsCall.add(
-          prev != null &&
-              prev.type == TokType.word &&
-              _funcNames.contains(prev.text.toLowerCase()),
+          fn != null &&
+              _funcNames.contains(fn) &&
+              !_unaryFuncNames.contains(fn) &&
+              !_parenHasSemicolon(_i),
         );
         out.add(Token(TokType.lparen, '(', _i++));
         continue;
@@ -246,10 +251,27 @@ class Lexer {
     return true;
   }
 
-  /// A comma separates arguments only inside a call (`min(1,2)`). A bare
-  /// `1,5` and `(1,5)` keep the EU decimal.
+  /// A comma separates arguments only inside a multi-arg call (`min(1,2)`)
+  /// that does not use `;` as its separator. A bare `1,5`, `(1,5)`,
+  /// `sqrt(2,25)`, and `min(1,5; 2,5)` keep the EU decimal.
   bool _isArgSeparator() =>
       format.decimal == ',' && _parenIsCall.isNotEmpty && _parenIsCall.last;
+
+  bool _parenHasSemicolon(int openIndex) {
+    var depth = 0;
+    for (var k = openIndex + 1; k < src.length; k++) {
+      final ch = src[k];
+      if (ch == '(') {
+        depth++;
+      } else if (ch == ')') {
+        if (depth == 0) return false;
+        depth--;
+      } else if (ch == ';' && depth == 0) {
+        return true;
+      }
+    }
+    return false;
+  }
 
   /// A grouping mark counts only when exactly three digits follow and the
   /// next character is not a digit: `1.234` groups, `1.2345` does not.
@@ -258,6 +280,26 @@ class Lexer {
     final after = _i + 4;
     return after >= src.length || !_isDigit(src[after]);
   }
+
+  static const _unaryFuncNames = {
+    'sqrt',
+    'cbrt',
+    'abs',
+    'ln',
+    'exp',
+    'sin',
+    'cos',
+    'tan',
+    'asin',
+    'acos',
+    'atan',
+    'arcsin',
+    'arccos',
+    'arctan',
+    'ceil',
+    'floor',
+    'fact',
+  };
 
   static const _funcNames = {
     'sin',

@@ -552,8 +552,15 @@ class Parser {
           r'NT$': 'TWD',
           r'S$': 'SGD',
           r'A$': 'AUD',
+          r'AU$': 'AUD',
           r'C$': 'CAD',
+          r'CA$': 'CAD',
+          r'NZ$': 'NZD',
+          r'MX$': 'MXN',
         }[c.text];
+      }
+      if (code == null) {
+        throw ParseError('unknown currency');
       }
       // HK$ / S$ / NT$ style: the word before was consumed? handled in lexer
       final numTok = cur;
@@ -561,7 +568,7 @@ class Parser {
         throw ParseError('expected amount after ${c.text}');
       }
       _p++;
-      return MoneyNode(_currencyScale(numTok.num!, code), code ?? 'USD');
+      return MoneyNode(_currencyScale(numTok.num!, code), code);
     }
 
     if (c.type == TokType.number) {
