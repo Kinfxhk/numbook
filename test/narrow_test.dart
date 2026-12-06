@@ -48,4 +48,21 @@ void main() {
 
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('closing phone drawer via sidebar close button succeeds cleanly', (
+    tester,
+  ) async {
+    await bootAt(tester, const Size(400, 800));
+    await tester.tap(find.byIcon(Icons.menu).first);
+    await tester.pumpAndSettle();
+
+    final scaffold = tester.state<ScaffoldState>(find.byType(Scaffold));
+    expect(scaffold.isDrawerOpen, isTrue);
+
+    await tester.tap(find.byIcon(Icons.keyboard_double_arrow_left));
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    expect(scaffold.isDrawerOpen, isFalse);
+  });
 }

@@ -171,8 +171,13 @@ class DocumentStore extends ChangeNotifier {
   }
 
   Future<void> _persist() async {
+    if (!loaded) return;
     // the backup is all that is left of the damaged store: do not bury it
-    if (_keepBackup) return;
+    if (_keepBackup) {
+      saveFailed = true;
+      notifyListeners();
+      return;
+    }
     final prefs = await SharedPreferences.getInstance();
     var ok = false;
     try {

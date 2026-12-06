@@ -129,6 +129,39 @@ class NumberFormat {
       (preset == 'eu' ? eu : us).withYen(yen);
 }
 
+const Map<String, double> defaultExchangeRates = {
+  'USD': 1,
+  'HKD': 7.80,
+  'EUR': 0.92,
+  'GBP': 0.77,
+  'JPY': 152,
+  'CNY': 7.10,
+  'TWD': 32.2,
+  'KRW': 1380,
+  'SGD': 1.34,
+  'AUD': 1.52,
+  'CAD': 1.38,
+  'CHF': 0.88,
+  'INR': 84,
+  'THB': 34.5,
+  'MYR': 4.4,
+  'PHP': 58,
+  'VND': 25400,
+  'NZD': 1.66,
+  'SEK': 10.5,
+  'NOK': 10.9,
+  'DKK': 6.9,
+  'RUB': 92,
+  'BRL': 5.5,
+  'MXN': 18,
+  'ZAR': 18.2,
+  'AED': 3.67,
+  'IDR': 15800,
+  'TRY': 34,
+  'PLN': 4.0,
+  'ILS': 3.7,
+};
+
 const Map<String, String> currencyAliases = {
   r'$': 'USD',
   'US\$': 'USD',
@@ -160,6 +193,7 @@ String formatNumber(
 
   if (s.contains('e')) {
     s = s.replaceAll(RegExp(r'0+e'), 'e').replaceAll(RegExp(r'\.e'), 'e');
+    if (s.startsWith('-') || s.startsWith('+')) return s;
     return v < 0 ? '-$s' : s;
   }
 

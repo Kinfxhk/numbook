@@ -73,6 +73,27 @@ void main() {
     expect(find.text('+'), findsOneWidget);
   });
 
+  testWidgets('word page appends a space after single-character 兌', (
+    tester,
+  ) async {
+    await pumpBar(tester);
+    await tester.tap(find.text('A'));
+    await tester.pump();
+
+    c.value = const TextEditingValue(
+      text: '5000 ',
+      selection: TextSelection.collapsed(offset: 5),
+    );
+    await tester.tap(find.text('usd'));
+    await tester.pump();
+    await tester.tap(find.text('兌'));
+    await tester.pump();
+    await tester.tap(find.text('hkd'));
+    await tester.pump();
+
+    expect(c.text, '5000 usd 兌 hkd ');
+  });
+
   testWidgets('⌫ deletes one character and ↵ adds a line', (tester) async {
     await pumpBar(tester);
     caretAt(5);
