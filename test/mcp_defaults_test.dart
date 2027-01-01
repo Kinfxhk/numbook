@@ -36,6 +36,19 @@ void main() {
     expect(payload['display'], '€92.00');
   });
 
+  test('non-finite answers are isolated before CLI and MCP JSON encoding', () {
+    final rows = SheetEngine().evaluate(['10^400', 'sqrt(-1)', '3', 'sum']);
+    for (final row in rows.take(2)) {
+      expect(row.engineError, isTrue);
+      expect(row.value, isNull);
+    }
+    expect(rows.last.display, '3');
+    expect(
+      () => jsonEncode(rows.map((r) => valueToJson(r.value)).toList()),
+      returnsNormally,
+    );
+  });
+
   test('MCP eval_sheet defaults to non-strict while calc defaults to strict', () {
     const server = McpServer();
 

@@ -10,7 +10,7 @@ class EvalContext {
   final Map<String, double> rates; // 1 USD = rates[ccy]
   final DateTime now;
   final Value? prev;
-  final List<Value> above;
+  final List<Value?> above;
 
   /// Line labels: the first word of an earlier line -> its answer.
   final Map<String, Value> labels;
@@ -21,7 +21,7 @@ class EvalContext {
     Map<String, Value>? vars,
     Map<String, double>? rates,
     this.prev,
-    List<Value>? above,
+    List<Value?>? above,
     Map<String, Value>? labels,
   }) : vars = vars ?? {},
        labels = labels ?? const {},
@@ -47,6 +47,29 @@ class Evaluator {
         return MoneyValue(value, currency);
       case VarNode(:final name):
         return _var(name);
+      case LineRefNode(:final line, :final scale, :final unit):
+        final value = line == null
+            ? ctx.prev
+            : line > 0 && line <= ctx.above.length
+            ? ctx.above[line - 1]
+            : null;
+        if (value == null || value is ErrorValue) throw UnresolvedReference();
+        if (value is NumValue && value.unit == null) {
+          return eval(NumberNode(value.value * scale, unit));
+        }
+        // A currency on a reference requests that currency. Never relabel
+        // money at face value or silently return an unrelated typed answer.
+        if (unit != null && unit.dims['currency'] == 1) {
+          if (value is! MoneyValue) {
+            return ErrorValue('cannot convert to ${unit.id}');
+          }
+          final amount = _toCurrency(value, unit.id);
+          if (amount == null) {
+            return ErrorValue('no rate for ${value.currency}->${unit.id}');
+          }
+          return MoneyValue(amount.value * scale, amount.currency);
+        }
+        return value;
       case PercentNode(:final operand):
         final inner = eval(operand);
         if (inner is NumValue) return PercentValue(inner.value / 100);
@@ -346,6 +369,10 @@ class Evaluator {
   }
 
   Value _call(String name, List<Value> args) {
+    for (final arg in args) {
+      if (arg is ErrorValue) return arg;
+    }
+
     double? n(int i) => args.length > i && args[i] is NumValue
         ? (args[i] as NumValue).value
         : null;
@@ -439,11 +466,11 @@ class Evaluator {
           }
           dp = rawDp.round();
         }
-        final f = math.pow(10, dp).toDouble();
+        final f = math.pow(10.0, dp).toDouble();
         if (!f.isFinite || f == 0) {
           return const ErrorValue('round needs a number');
         }
-        return NumValue((v * f).roundToDouble() / f);
+        return NumValue(roundDecimal(v, dp));
       case 'ceil':
         return NumValue((n(0) ?? 0).ceilToDouble());
       case 'floor':
@@ -525,3 +552,5 @@ class UnresolvedWord implements Exception {
   @override
   String toString() => name;
 }
+
+class UnresolvedReference implements Exception {}

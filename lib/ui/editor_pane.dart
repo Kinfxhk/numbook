@@ -32,6 +32,7 @@ class PaneState extends ChangeNotifier {
   late SheetEngine engine;
   String sheetId;
   List<LineResult> results = const [];
+  List<LineResult> _allResults = const [];
   double answerW;
   bool dirty = false;
   DateTime? lastSaved;
@@ -115,11 +116,28 @@ class PaneState extends ChangeNotifier {
 
   void recalc() {
     // markers are presentation only: the engine sees plain arithmetic
-    final lines = controller.text
-        .split('\n')
-        .map(Fmt.stripMarkers)
-        .toList(growable: false);
-    results = engine.evaluate(lines);
+    final source = _foldSource ?? controller.text.split('\n');
+    final lines = source.map(Fmt.stripMarkers).toList(growable: false);
+    _allResults = engine.evaluate(lines);
+    results = _allResults;
+    if (_foldSource != null) {
+      // Fold only the view. References and totals still use original rows.
+      final fold = foldDocument(
+        source,
+        _foldedLines,
+        engine: engine,
+        results: _allResults,
+      );
+      _lineMap = fold.map;
+      results = [
+        for (final (i, original) in _lineMap.indexed)
+          if (original < 0)
+            LineResult(text: fold.visibleLines[i], isSummary: true)
+          else
+            _allResults[original],
+      ];
+      _showText(fold.visibleLines.join('\n'));
+    }
     _notify();
   }
 
@@ -230,43 +248,26 @@ class PaneState extends ChangeNotifier {
 
   void setFolds(Set<int> folded) {
     final source = _foldSource ?? controller.text.split('\n');
-
-    if (folded.isEmpty) {
-      controller.text = source.join('\n');
-      _foldSource = null;
-      _foldedLines = {};
-      _lineMap = List<int>.generate(source.length, (i) => i);
-      recalc();
-      return;
-    }
-
-    final result = foldDocument(source, folded, engine: engine);
-    _foldSource = source;
+    _foldSource = folded.isEmpty ? null : source;
     _foldedLines = folded;
-    _lineMap = result.map;
-    controller.text = result.visibleLines.join('\n');
+    if (folded.isEmpty) {
+      _lineMap = const [];
+      _showText(source.join('\n'));
+    }
     recalc();
+  }
+
+  void _showText(String text) {
+    if (controller.text == text) return;
+    _syncing = true;
+    controller.text = text;
+    _syncing = false;
   }
 
   /// Live grand total across leaf answers when homogeneous (or convertible
   /// money), null when empty or mixed dimensions.
-  String? get sheetTotalDisplay {
-    final hasLeaf = results.any(
-      (r) =>
-          !r.isSummary &&
-          (r.value is NumValue || r.value is MoneyValue),
-    );
-    if (!hasLeaf) return null;
-    final plain = controller.text
-        .split('\n')
-        .map(Fmt.stripMarkers)
-        .toList(growable: false);
-    final eval = engine.evaluate([...plain, 'grand total']).last;
-    if (eval.value is NumValue || eval.value is MoneyValue) {
-      return eval.display;
-    }
-    return null;
-  }
+  String? get sheetTotalDisplay =>
+      engine.totalDisplay(_allResults, allowMixed: false);
 
   /// Live sum across highlighted lines when the selection spans 2+ answered
   /// numeric/money lines.
@@ -277,22 +278,20 @@ class PaneState extends ChangeNotifier {
     final s0 = sel.start.clamp(0, text.length);
     final s1 = sel.end.clamp(0, text.length);
     final firstLine = '\n'.allMatches(text.substring(0, s0)).length;
-    final lastLine = '\n'.allMatches(text.substring(0, s1)).length;
+    if (s1 <= s0) return null;
+    final lastLine = '\n'.allMatches(text.substring(0, s1 - 1)).length;
     if (lastLine <= firstLine) return null;
-    final picked = <String>[];
-    var count = 0;
+    final picked = <LineResult>[];
     for (var i = firstLine; i <= lastLine && i < results.length; i++) {
       final r = results[i];
       if (r.isSummary) continue;
       if (r.value is NumValue || r.value is MoneyValue) {
-        count++;
-        picked.add(r.display!);
+        picked.add(r);
       }
     }
-    if (count < 2) return null;
-    final total = engine.evaluate([...picked, 'grand total']).last;
-    if (total.display == null || total.engineError) return null;
-    return (count, total.display!);
+    if (picked.length < 2) return null;
+    final total = engine.totalDisplay(picked);
+    return total == null ? null : (picked.length, total);
   }
 
   /// Each line only sees the names defined above it.

@@ -1,4 +1,5 @@
 import '../engine/engine.dart';
+import '../engine/lexer.dart';
 
 /// Section folding, in the spirit of a code editor's fold gutter.
 ///
@@ -26,8 +27,11 @@ FoldResult foldDocument(
   List<String> lines,
   Set<int> folded, {
   SheetEngine? engine,
+  List<LineResult>? results,
 }) {
   final evalEngine = engine ?? SheetEngine();
+  final rows =
+      results ?? evalEngine.evaluate(lines.map(stripInlineMarkers).toList());
   final visible = <String>[];
   final map = <int>[];
   final foldable = <int>{};
@@ -53,8 +57,11 @@ FoldResult foldDocument(
     }
 
     if (folded.contains(i) && end > i + 1) {
-      final body = lines.sublist(i + 1, end);
-      visible.add(_summary(body, i + 2, end, evalEngine));
+      final count = end - i - 1;
+      final sum = evalEngine.totalDisplay(rows.getRange(i + 1, end));
+      final total = sum == null ? '' : ' · $sum';
+      final label = count == 1 ? 'line' : 'lines';
+      visible.add('  ⋯  $count $label (${i + 2}–$end)$total');
       map.add(-1);
     } else {
       for (var k = i + 1; k < end; k++) {
@@ -65,26 +72,4 @@ FoldResult foldDocument(
     i = end;
   }
   return FoldResult(visible, map, foldable);
-}
-
-String _summary(
-  List<String> body,
-  int firstLine,
-  int lastLine,
-  SheetEngine engine,
-) {
-  final results = engine.evaluate(body);
-  final values = results
-      .map((r) => r.display)
-      .whereType<String>()
-      .where((d) => RegExp(r'^[-+\$€£¥₩₹฿\d]|[A-Z]{1,3}\$').hasMatch(d))
-      .toList();
-  final total = values.isEmpty ? '' : ' · ${_total(body, engine)}';
-  final rows = '${body.length} ${body.length == 1 ? 'line' : 'lines'}';
-  return '  ⋯  $rows ($firstLine–$lastLine)$total';
-}
-
-String _total(List<String> body, SheetEngine engine) {
-  final r = engine.evaluate([...body, 'grand total']);
-  return r.last.display ?? '';
 }

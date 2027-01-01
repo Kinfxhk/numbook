@@ -186,6 +186,30 @@ void main() {
     expect(r[3].display, '400');
   });
 
+  test('tagged totals exclude tagged summaries, even for forward references', () {
+    final rows = engine.evaluate([
+      'total of #food',
+      '10 #food',
+      '20 #food',
+      'subtotal #food',
+      'total of #food',
+    ]);
+    expect(rows.first.display, '30');
+    expect(rows.last.display, '30');
+  });
+
+  test('missing rates never drop the money portion of a grand total', () {
+    final fx = SheetEngine(rates: const {'USD': 1});
+    final rows = fx.evaluate(['1 EUR', '2 EUR', 'sum', 'grand total']);
+    expect(rows[2].display, '€3.00');
+    expect(rows[3].display, '€3.00');
+    final mixed = fx.evaluate(['1 EUR', '2 USD', '5', 'grand total']);
+    expect(mixed.last.error, 'no rate');
+    expect(mixed.last.display, isNull);
+    fx.rates = const {'USD': 1, 'EUR': 0};
+    expect(fx.evaluate(['1 EUR', '2 USD', 'sum']).last.error, 'no rate');
+  });
+
   test('x as multiplication and trailing words', () {
     expect(one('4300 x 30%'), '1,290');
     expect(one(r'$500 x 3'), r'$1,500.00');
@@ -473,6 +497,138 @@ void main() {
     expect(numAt('min(1,2)'), 1);
     expect(numAt('round(3,6)'), 3);
     expect(numAt('(1,5)+2'), closeTo(3.5, 1e-9));
+  });
+
+  test('references retain dates, durations, percentages and decimal arguments', () {
+    final rows = engine.evaluate([
+      '2026-04-05',
+      'line 1',
+      'prev + 1 day',
+      '2h 30m',
+      'line 4 + 15 min',
+    ]);
+    expect(rows[1].display, '5 April 2026');
+    expect(rows[2].display, '6 April 2026');
+    expect(rows[4].display, '2 h 45 min');
+    final eu = SheetEngine(format: NumberFormat.eu);
+    expect(eu.evaluate(['12,5%', '200 * prev']).last.display, '25');
+    expect(eu.evaluate(['1,25', 'min(line 1,2)']).last.display, '1,25');
+    expect(eu.evaluate(['1,25', 'min(prev,2)']).last.display, '1,25');
+    expect(engine.evaluate(['25', 'prev% of 200']).last.display, '50');
+    expect(engine.evaluate(['25', 'prev/prev']).last.display, '1');
+    expect(one('line 999 + 4'), isNull);
+    expect(one('ln(1)'), '0');
+    expect(one('ln1'), '0');
+    expect(engine.evaluate(['8', 'ln 1']).last.display, '8');
+  });
+
+  test('plain number references still accept units, currency and scale words', () {
+    final rows = engine.evaluate([
+      '2',
+      'prev kg',
+      'line 1 USD',
+      'line 1 million',
+      'line 1 apples',
+      'line 1 mod 2',
+      'line 2 in g',
+    ]);
+    expect(rows[1].display, '2 kg');
+    expect(rows[2].display, r'$2.00');
+    expect(rows[3].display, '2,000,000');
+    expect(rows[4].display, '2 apples');
+    expect(rows[5].display, '0');
+    expect(rows[6].display, '2,000 g');
+  });
+
+  test('numeric grammar accepts every spelling of a line reference', () {
+    for (final ref in ['prev', 'line 1', 'ln 1']) {
+      String? result(String input) => engine.evaluate(['3', input]).last.display;
+
+      expect(result('10 % $ref'), '1', reason: ref);
+      expect(result('min 10 $ref'), '3', reason: ref);
+      expect(result('pow 2 $ref'), '8', reason: ref);
+      expect(result('USD $ref'), r'$3.00', reason: ref);
+      expect(result(r'HK$' + ref), r'HK$3.00', reason: ref);
+      expect(result('百分之 $ref'), '3%', reason: ref);
+      expect(result('200的百分之 $ref'), '6', reason: ref);
+      expect(result('200 嘅 百分之 $ref%'), '6', reason: ref);
+      expect(result('200 の $ref%'), '6', reason: ref);
+    }
+    expect(engine.evaluate(['3', '200的prev%']).last.display, '6');
+    expect(engine.evaluate(['3', '百分之prev的200']).last.display, '6');
+    expect(engine.evaluate(['3', '200的百分之ln 1']).last.display, '6');
+    expect(one('min 10 prev'), isNull);
+    expect(one('10 % line 99'), isNull);
+    expect(one(r'$ln 99'), isNull);
+    expect(one('百分之 line 99'), isNull);
+    expect(one('10% tax'), '10%');
+  });
+
+  test('currency references convert money and reject incompatible values', () {
+    final fx = SheetEngine(rates: {'USD': 1, 'HKD': 8});
+    for (final ref in ['prev', 'line 1', 'ln 1']) {
+      LineResult result(String source, String expression) =>
+          fx.evaluate([source, expression]).last;
+
+      expect(result(r'HK$24', 'USD $ref').display, r'$3.00');
+      expect(result(r'$3', r'HK$' + ref).display, r'HK$24.00');
+      expect(result(r'$3', '$ref HKD').display, r'HK$24.00');
+      expect(result('€3', 'EUR $ref').display, '€3.00');
+      expect(result('€3', 'USD $ref').error, 'no rate for EUR->USD');
+      for (final source in ['5 kg', '25%', '2026-04-05', '2h 30m']) {
+        for (final expression in ['USD $ref', r'$' + ref, '$ref USD']) {
+          final row = result(source, expression);
+          expect(row.engineError, isTrue, reason: '$source → $expression');
+          expect(row.display, isNull);
+        }
+      }
+    }
+  });
+
+  test('percentage phrases resolve amounts without reformatting references', () {
+    final eu = SheetEngine(format: NumberFormat.eu);
+    String? result(String input) => eu.evaluate(['2,5', input]).last.display;
+
+    expect(result('prev% off 100'), '97,5');
+    expect(result('line 1% of what is 5'), '200');
+    expect(result('百分之ln 1的幾是5'), '200');
+    expect(result('compound interest 100 at line 1% for 1 year'), '102,5');
+    expect(result('compound interest prev at 100% for 1 year'), '5');
+    expect(result('line 99% off 100'), isNull);
+  });
+
+  test('a non-finite assignment cannot feed later calculations', () {
+    final rows = engine.evaluate([
+      'price = 1e999',
+      '1 / price',
+      'if price > 100 then 42 else 1',
+      'max(price, 5)',
+      'sin(price)',
+      'price = 2',
+      'price * 3',
+    ]);
+    expect(rows[0].engineError, isTrue);
+    expect(rows[1].display, isNull);
+    expect(rows[2].display, isNull);
+    expect(rows[3].error, 'non-finite result');
+    expect(rows[4].error, 'non-finite result');
+    expect(rows.last.display, '6');
+  });
+
+  test('financial phrases parse the configured decimal and group marks', () {
+    final eu = SheetEngine(format: NumberFormat.eu);
+    const phrase = 'compound interest 1.000,50 at 10% for 1 year';
+    expect(eu.evaluate([phrase]).single.display, '1.100,55');
+    const rate = 'compound interest 100 at 2,5% for 2 years';
+    expect(eu.evaluate([rate]).single.display, '105,0625');
+    const period = 'compound interest 100 at 21% for 0,5 years';
+    expect(eu.evaluate([period]).single.display, '110');
+    expect(eu.evaluate(['12,5% off 100']).single.display, '87,5');
+    expect(eu.explain('12,5% off 100').last, '= 87,5');
+    expect(eu.evaluate(['2,5% of what is 5']).single.display, '200');
+    expect(eu.evaluate(['百分之2,5的幾是5']).single.display, '200');
+    expect(one('compound interest 1,000.50 at 10% for 1 year'), '1,100.55');
+    expect(one('compound interest 1,23 at 10% for 1 year'), isNull);
   });
 
   test('money aggregates handle average, min, max, and reject mixed units', () {

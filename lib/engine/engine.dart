@@ -79,6 +79,17 @@ class SheetEngine {
 
   static const _subtotalWords = {'subtotal', '小計', '小计'};
 
+  static const _amount = r'(?:[\d.,]+|prev|(?:line|ln)\s+\d+)';
+  static final _off = RegExp(
+    '^($_amount)' r'\s*%\s+off\s+(.*)$',
+    caseSensitive: false,
+  );
+  static final _compoundInterest = RegExp(
+    r'^(?:compound\s+interest|compounding)\s+'
+    '($_amount)' r'\s*(?:at|@)\s*' '($_amount)' r'\s*%\s+(?:for|over)\s+(.+)$',
+    caseSensitive: false,
+  );
+
   final UnitRegistry units;
   final DateParser dates;
 
@@ -123,6 +134,8 @@ class SheetEngine {
           return '${formatNumber(value, format: format)} $currency';
         case VarNode(:final name):
           return name;
+        case LineRefNode(:final line):
+          return line == null ? 'prev' : 'line $line';
         case PercentNode(:final operand):
           return '${walk(operand)}%';
         case UnaryNode(:final op, :final operand):
@@ -235,22 +248,16 @@ class SheetEngine {
     if (surcharge != null && surcharge is! ErrorValue) {
       return [body, '= ${_compact(surcharge)}'];
     }
-    final off = RegExp(
-      r'^([\d.]+)\s*%\s+off\s+(.*)$',
-      caseSensitive: false,
-    ).firstMatch(body);
+    final off = _off.firstMatch(body);
     if (off != null) {
-      final p = double.tryParse(off.group(1)!);
+      final p = _phraseNumber(off.group(1)!, ctx);
       final res = evaluate([body]).first;
       if (p != null && res.display != null) {
         final keep = formatNumber(100 - p, format: format);
         return ['${off.group(2)!.trim()} × $keep%', '= ${res.display!}'];
       }
     }
-    final ci = RegExp(
-      r'^(?:compound\s+interest|compounding)\s+([\d.,]+)\s*(?:at|@)\s*([\d.]+)\s*%\s+(?:for|over)\s+(.+)$',
-      caseSensitive: false,
-    ).firstMatch(body);
+    final ci = _compoundInterest.firstMatch(body);
     if (ci != null) {
       final res = evaluate([body]).first;
       if (res.display != null) {
@@ -272,6 +279,18 @@ class SheetEngine {
     _run(lines, tags, collect: true);
     return _run(lines, tags, collect: false);
   }
+
+  // A non-finite answer would poison later totals and cannot be JSON-encoded.
+  bool _isFinite(Value v) => switch (v) {
+    NumValue(:final value) || MoneyValue(:final value) => value.isFinite,
+    PercentValue(:final ratio) => ratio.isFinite,
+    DurationValue(:final seconds) => seconds.isFinite,
+    ListValue(:final items) => items.every(_isFinite),
+    _ => true,
+  };
+
+  Value _checked(Value v) =>
+      _isFinite(v) ? v : const ErrorValue('non-finite result');
 
   List<LineResult> _run(
     List<String> lines,
@@ -329,7 +348,7 @@ class SheetEngine {
           : trimmed.substring(0, trimmed.lastIndexOf('#')).trim();
 
       try {
-        final value = _evalLine(
+        final result = _evalLine(
           body,
           vars: vars,
           values: values,
@@ -341,6 +360,7 @@ class SheetEngine {
           leafAt: leafAt,
           labels: labels,
         );
+        final value = result == null ? null : _checked(result);
         final lowerBody = normalizeMathSource(body).trim().toLowerCase();
         if (_subtotalWords.contains(lowerBody) && !vars.containsKey(lowerBody)) {
           subtotalStart = i + 1;
@@ -348,9 +368,10 @@ class SheetEngine {
         final isAgg = _isAggregateLine(lowerBody) || _isSummaryLabel(body);
         final isGrand = _grandWords.contains(lowerBody) && !vars.containsKey(lowerBody);
         values.add(value);
-        leafAt.add(value is ErrorValue || isAgg ? null : value);
-        if (collect && tag != null && value != null) {
-          tags.putIfAbsent(tag.toLowerCase(), () => []).add(value);
+        final leaf = value is ErrorValue || isAgg ? null : value;
+        leafAt.add(leaf);
+        if (collect && tag != null && leaf != null) {
+          tags.putIfAbsent(tag.toLowerCase(), () => []).add(leaf);
         }
         // the first word of a line names it for later references
         final label = isAgg ? null : labelOf(body);
@@ -487,11 +508,13 @@ class SheetEngine {
       rates: rates,
       labels: labels,
       prev: values.isEmpty ? null : values.last,
+      above: values,
     );
 
     // "Topstep: −$10,408.52" — a label in front of the value
     final label = RegExp(r'^([^:]{1,60}):\s*(.+)$').firstMatch(body);
     if (label != null &&
+        !RegExp(r'^\d{4}-\d{1,2}-\d{1,2}T\d{1,2}:').hasMatch(body) &&
         RegExp(r'[A-Za-z\u4e00-\u9fff]').hasMatch(label.group(1)!)) {
       final v = _parseValue(
         label.group(2)!.trim(),
@@ -527,8 +550,8 @@ class SheetEngine {
           current: current,
         );
         if (v != null) {
-          vars[name] = v;
-          return v;
+          vars[name] = _checked(v);
+          return vars[name];
         }
       }
     }
@@ -787,11 +810,11 @@ class SheetEngine {
 
     // "5% of what is 150"
     final pctWhat = RegExp(
-      r'^([\d.]+)\s*%\s+of\s+what\s+is\s+(.*)$',
+      '^($_amount)' r'\s*%\s+of\s+what\s+is\s+(.*)$',
       caseSensitive: false,
     ).firstMatch(body);
     if (pctWhat != null) {
-      final p = double.tryParse(pctWhat.group(1)!);
+      final p = _phraseNumber(pctWhat.group(1)!, ctx);
       final b = _numOf(
         _parseValue(
           pctWhat.group(2)!,
@@ -805,26 +828,21 @@ class SheetEngine {
     }
 
     // "compound interest 5000 at 7.5% for 3 years"
-    final ci = RegExp(
-      r'^(?:compound\s+interest|compounding)\s+([\d.,]+)\s*(?:at|@)\s*([\d.]+)\s*%\s+(?:for|over)\s+(.+)$',
-      caseSensitive: false,
-    ).firstMatch(body);
+    final ci = _compoundInterest.firstMatch(body);
     if (ci != null) {
-      final principal = double.tryParse(ci.group(1)!.replaceAll(',', ''));
-      final rate = double.tryParse(ci.group(2)!);
-      final years = _years(ci.group(3)!);
+      final principal = _phraseNumber(ci.group(1)!, ctx);
+      final rate = _phraseNumber(ci.group(2)!, ctx);
+      final years = _years(ci.group(3)!, ctx);
       if (principal != null && rate != null && years != null) {
         return NumValue(principal * math.pow(1 + rate / 100, years).toDouble());
       }
+      return null;
     }
 
     // "25% off 159.99"
-    final off = RegExp(
-      r'^([\d.]+)\s*%\s+off\s+(.*)$',
-      caseSensitive: false,
-    ).firstMatch(body);
+    final off = _off.firstMatch(body);
     if (off != null) {
-      final p = double.tryParse(off.group(1)!);
+      final p = _phraseNumber(off.group(1)!, ctx);
       final v = _parseValue(
         off.group(2)!,
         ctx,
@@ -1008,10 +1026,8 @@ class SheetEngine {
               : left.add(dur);
           return DateValue(
             signed,
-            hasTime:
-                body.contains(':') ||
-                body.toLowerCase().contains('am') ||
-                body.toLowerCase().contains('pm'),
+            hasTime: _hasClock(dateMath.group(1)!) ||
+                dur.inMilliseconds % Duration.millisecondsPerDay != 0,
           );
         }
       }
@@ -1041,10 +1057,7 @@ class SheetEngine {
     // bare date
     final bare = dates.parse(body);
     if (bare != null) {
-      return DateValue(
-        bare,
-        hasTime: RegExp(r'\d:\d|am|pm', caseSensitive: false).hasMatch(body),
-      );
+      return DateValue(bare, hasTime: _hasClock(body));
     }
 
     // A body that starts with a date-shaped number is a date, not arithmetic:
@@ -1071,6 +1084,10 @@ class SheetEngine {
     return DateParser.zoneFor(parts.last);
   }
 
+  bool _hasClock(String text) =>
+      RegExp(r'\d:\d|\d\s*(?:am|pm)\b|\bnow\b', caseSensitive: false)
+          .hasMatch(text);
+
   Value? _parseValue(
     String src,
     EvalContext ctx, {
@@ -1078,41 +1095,18 @@ class SheetEngine {
     required int sectionStart,
     required int current,
   }) {
-    // line references: "line 3", "#3", "prev"
-    var expanded = src.replaceAllMapped(
-      RegExp(r'\b(?:line|ln)\s+(\d+)\b', caseSensitive: false),
-      (m) {
-        final idx = int.parse(m.group(1)!) - 1;
-        final v = idx >= 0 && idx < values.length ? values[idx] : null;
-        final lit = v == null ? null : _literal(v);
-        return lit ?? m.group(0)!;
-      },
-    );
-    expanded = expanded.replaceAllMapped(
-      RegExp(r'\bprev\b', caseSensitive: false),
-      (m) {
-        final v = ctx.prev;
-        final lit = v == null ? null : _literal(v);
-        return lit ?? m.group(0)!;
-      },
-    );
-
-    // A reference to a line that has no answer must not turn into its number.
-    if (RegExp(r'\b(?:line|ln)\s+\d+\b', caseSensitive: false).hasMatch(expanded)) {
-      throw UnresolvedWord(expanded);
-    }
-
     // Soulver's "read past" behaviour: if the line starts with prose, retry
     // the expression starting at each later word boundary. "買嘢 4300 x 30%"
     // still answers.
     Object? lastError;
-    final candidates = strict
-        ? [expanded]
-        : _candidates(expanded).take(8).toList();
+    final candidates = strict ? [src] : _candidates(src).take(8).toList();
     for (final candidate in candidates) {
       try {
         final node = Parser.parseExpression(candidate, units, format: format);
         return Evaluator(ctx).eval(node);
+      } on UnresolvedReference {
+        // Never retry a missing "line 3" as just the number 3.
+        return null;
       } catch (e) {
         lastError = e;
       }
@@ -1157,8 +1151,6 @@ class SheetEngine {
       final body = '$numText ${v.currency}';
       return _needsLiteralParens(numText) ? '($body)' : body;
     }
-    if (v is DateValue) return '${v.date.year}-${v.date.month}-${v.date.day}';
-    if (v is PercentValue) return '${v.ratio * 100}%';
     return null;
   }
 
@@ -1582,23 +1574,35 @@ class SheetEngine {
     }
 
     final inverse = RegExp(
-      r'^(?:百分之\s*([\d.]+)|([\d.]+)\s*%)\s*(?:的|嘅)\s*[幾几]多?\s*(?:是|係)\s*(.+)$',
+      r'^(?:百分之\s*' '($_amount)|($_amount)' r'\s*%)\s*(?:的|嘅)\s*[幾几]多?\s*(?:是|係)\s*(.+)$',
+      caseSensitive: false,
     ).firstMatch(body);
     if (inverse != null) {
-      final p = double.tryParse(inverse.group(1) ?? inverse.group(2)!);
+      final p = _phraseNumber(inverse.group(1) ?? inverse.group(2)!, ctx);
       final b = numAt(inverse.group(3)!);
       if (p != null && b != null && p != 0) return NumValue(b / (p / 100));
     }
     return null;
   }
 
-  double? _years(String s) {
+  double? _phraseNumber(String text, EvalContext ctx) {
+    final node = Parser(text, units, format: format).parseAmount();
+    if (node == null) return null;
+    try {
+      final value = Evaluator(ctx).eval(node);
+      return value is NumValue && value.unit == null ? value.value : null;
+    } on UnresolvedReference {
+      return null;
+    }
+  }
+
+  double? _years(String s, EvalContext ctx) {
     final m = RegExp(
-      r'([\d.]+)\s*(years?|months?|weeks?|days?)',
+      '^($_amount)' r'\s*(years?|months?|weeks?|days?)$',
       caseSensitive: false,
-    ).firstMatch(s);
-    if (m == null) return double.tryParse(s.trim());
-    final n = double.tryParse(m.group(1)!);
+    ).firstMatch(s.trim());
+    if (m == null) return _phraseNumber(s.trim(), ctx);
+    final n = _phraseNumber(m.group(1)!, ctx);
     if (n == null) return null;
     return switch (m.group(2)!.toLowerCase()) {
       'year' || 'years' => n,
@@ -1675,6 +1679,17 @@ class SheetEngine {
     };
   }
 
+  /// Total already evaluated rows without re-parsing rounded display strings.
+  String? totalDisplay(Iterable<LineResult> rows, {bool allowMixed = true}) {
+    final total = _grandTotal([
+      for (final row in rows)
+        if (!row.isSummary && row.value != null) row.value!,
+    ]);
+    if (total is ErrorValue || !_isFinite(total)) return null;
+    if (!allowMixed && total is ListValue) return null;
+    return formatValue(total, format: format);
+  }
+
   /// Every answer above the line, grouped by unit. Mixed dimensions come back
   /// as a list ("6.36 kg, 2 m") instead of a fake single number.
   Value _grandTotal(List<Value> items) {
@@ -1683,19 +1698,9 @@ class SheetEngine {
     final out = <Value>[];
 
     if (money.isNotEmpty) {
-      final base = money.first.currency;
-      var total = 0.0;
-      var ok = true;
-      for (final m in money) {
-        final from = rates[m.currency];
-        final to = rates[base];
-        if (from == null || to == null) {
-          ok = false;
-          break;
-        }
-        total += m.value / from * to;
-      }
-      if (ok) out.add(MoneyValue(total, base));
+      final total = _aggregate('sum', money);
+      if (total is ErrorValue) return total;
+      out.add(total);
     }
 
     final groups = <String, List<NumValue>>{};
@@ -1740,10 +1745,16 @@ class SheetEngine {
       final base = money.first.currency;
       final vals = <double>[];
       for (final m in money) {
+        if (m.currency == base) {
+          vals.add(m.value);
+          continue;
+        }
         final from = rates[m.currency];
         final to = rates[base];
-        if (from == null || to == null) return const ErrorValue('no rate');
-        vals.add(m.currency == base ? m.value : m.value / from * to);
+        if (from == null || to == null || from <= 0 || to <= 0) {
+          return const ErrorValue('no rate');
+        }
+        vals.add(m.value / from * to);
       }
       final total = vals.fold<double>(0, (a, b) => a + b);
       switch (op) {
@@ -1843,8 +1854,8 @@ class SheetEngine {
       final n = double.tryParse(m.group(1)!);
       final unit = secondsOf(m.group(2)!);
       if (n == null || unit == null) return null;
+      // A sign covers the whole duration until the next explicit operator.
       total += sign * n * unit;
-      sign = 1;
     }
     return DurationValue(total);
   }
@@ -1875,7 +1886,7 @@ class SheetEngine {
     if (at.length != 1) return null;
     final i = at.single;
     final v = tokens[i].num;
-    if (v == null) return null;
+    if (v == null || !v.isFinite) return null;
     // the sign is its own token; a minus on the first token or right after
     // an opening paren is unary
     if (i > 0 &&

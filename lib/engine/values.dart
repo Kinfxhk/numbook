@@ -174,6 +174,21 @@ const Map<String, String> currencyAliases = {
   '฿': 'THB',
 };
 
+/// Round the shortest decimal representation, with ties away from zero.
+/// Scaling a binary double first can put 1.005 just below 100.5.
+double roundDecimal(double value, int places) {
+  if (!value.isFinite || value == 0) return value;
+  final [mantissa, exponent] = value.abs().toStringAsExponential().split('e');
+  final digits = mantissa.replaceFirst('.', '');
+  final keep = int.parse(exponent) + places + 1;
+  if (keep >= digits.length) return value;
+  if (keep < 0) return 0;
+  var units = keep == 0 ? BigInt.zero : BigInt.parse(digits.substring(0, keep));
+  if (digits.codeUnitAt(keep) >= 0x35) units += BigInt.one;
+  final result = double.parse('${units}e${-places}');
+  return value.isNegative ? -result : result;
+}
+
 /// 12 significant digits, grouping separators, no trailing zeros.
 String formatNumber(
   double v, {
@@ -186,13 +201,14 @@ String formatNumber(
 
   // `decimals` is decimal places, not significant digits: money keeps cents
   var s = decimals != null
-      ? v.toStringAsFixed(decimals)
+      ? roundDecimal(v, decimals).toStringAsFixed(decimals)
       : v.abs() >= 1e15 || v.abs() < 1e-9
       ? v.toStringAsExponential(6)
       : _toPrecision(v, 12);
 
   if (s.contains('e')) {
     s = s.replaceAll(RegExp(r'0+e'), 'e').replaceAll(RegExp(r'\.e'), 'e');
+    s = s.replaceFirst('.', format.decimal);
     if (s.startsWith('-') || s.startsWith('+')) return s;
     return v < 0 ? '-$s' : s;
   }

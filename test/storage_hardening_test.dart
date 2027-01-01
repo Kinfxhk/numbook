@@ -131,6 +131,20 @@ void main() {
     expect(store.saveFailed, isTrue);
   });
 
+  test('an object missing its sheets list is not an empty library', () async {
+    const damaged = '{"v":2,"folders":[],"notes":[{"content":"keep me"}]}';
+    SharedPreferences.setMockInitialValues({_key: damaged});
+    final store = DocumentStore();
+    await store.load();
+    store.create();
+    await Future<void>.delayed(Duration.zero);
+
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getString(_key), damaged);
+    expect(prefs.getString(_bak), damaged);
+    expect(store.saveFailed, isTrue);
+  });
+
   test('update before load does not create stored key', () async {
     SharedPreferences.setMockInitialValues({});
     final store = DocumentStore();

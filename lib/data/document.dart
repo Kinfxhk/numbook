@@ -70,9 +70,8 @@ class DocumentStore extends ChangeNotifier {
   String? activeId;
   bool loaded = false;
 
-  /// The stored blob could not be read and a copy of it is in [_backupKey]:
-  /// nothing may write over the original until the user acts.
-  bool _keepBackup = false;
+  /// An unreadable original must survive even when the backup cannot be saved.
+  bool _unreadable = false;
 
   /// The last write did not land (quota exceeded, private mode). The status
   /// bar must not claim "Saved" while this is true: a silent save failure is
@@ -137,7 +136,7 @@ class DocumentStore extends ChangeNotifier {
             ),
           );
           nextSheets.addAll(
-            (m['sheets'] as List? ?? []).map(
+            (m['sheets'] as List).map(
               (e) => Sheet.fromJson(e as Map<String, dynamic>),
             ),
           );
@@ -151,9 +150,16 @@ class DocumentStore extends ChangeNotifier {
           ..clear()
           ..addAll(nextSheets);
       } catch (e) {
-        // keep the damaged blob: it may be the only copy of the user's text
-        _keepBackup = await prefs.setString(_backupKey, raw);
-        debugPrint('tallynote: unreadable store, kept in $_backupKey: $e');
+        _unreadable = true;
+        saveFailed = true;
+        debugPrint('tallynote: unreadable store: $e');
+        try {
+          if (!await prefs.setString(_backupKey, raw)) {
+            debugPrint('tallynote: backup write rejected');
+          }
+        } catch (e) {
+          debugPrint('tallynote: backup failed: $e');
+        }
       }
     }
     if (sheets.isEmpty) {
@@ -171,14 +177,9 @@ class DocumentStore extends ChangeNotifier {
   }
 
   Future<void> _persist() async {
-    if (!loaded) return;
-    // the backup is all that is left of the damaged store: do not bury it
-    if (_keepBackup) {
-      saveFailed = true;
-      notifyListeners();
-      return;
-    }
+    if (!loaded || _unreadable) return;
     final prefs = await SharedPreferences.getInstance();
+    final selected = activeId;
     var ok = false;
     try {
       ok = await prefs.setString(
@@ -189,18 +190,19 @@ class DocumentStore extends ChangeNotifier {
           'sheets': sheets.map((s) => s.toJson()).toList(),
         }),
       );
+      if (ok && selected != null) {
+        ok = await prefs.setString(_activeKey, selected);
+      }
     } catch (e) {
+      ok = false;
       // a full quota or a private window can throw instead of returning false
       debugPrint('tallynote: save failed: $e');
     }
-    if (!ok && !saveFailed) {
-      saveFailed = true;
-      notifyListeners();
-    } else if (ok && saveFailed) {
-      saveFailed = false;
-      notifyListeners();
+    final failed = !ok;
+    if (saveFailed != failed) {
+      saveFailed = failed;
+      if (hasListeners) notifyListeners();
     }
-    if (activeId != null) await prefs.setString(_activeKey, activeId!);
   }
 
   void select(String id) {

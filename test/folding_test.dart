@@ -1,8 +1,55 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:tallynote/data/document.dart';
+import 'package:tallynote/engine/engine.dart';
+import 'package:tallynote/ui/editor_pane.dart';
 import 'package:tallynote/ui/folding.dart';
 
 void main() {
   const doc = ['# A', '100', '200', '# B', '300'];
+
+  PaneState paneWith(String content) {
+    final store = DocumentStore();
+    final sheet = store.create()..content = content;
+    final pane = PaneState(
+      store: store,
+      sheetId: sheet.id,
+      makeEngine: SheetEngine.new,
+      answerW: 212,
+    )..load(sheet.id);
+    addTearDown(store.dispose);
+    addTearDown(pane.dispose);
+    return pane;
+  }
+
+  test('folding preserves references and totals across section boundaries', () {
+    const text = '# A\n**rent** = 100\n20\n# B\nrent + line 3\ngrand total';
+    final pane = paneWith(text);
+    expect(pane.sheetTotalDisplay, '240');
+    pane.toggleFold(0);
+    expect(pane.dirty, isFalse);
+    expect(pane.results[1].display, isNull);
+    expect(pane.results[3].display, '120');
+    expect(pane.results.last.display, '240');
+    expect(pane.sheetTotalDisplay, '240');
+    pane.toggleFold(3);
+    pane.rebuildEngine();
+    expect(pane.controller.text.split('\n').last, endsWith('· 120'));
+    expect(pane.sheetTotalDisplay, '240');
+    pane.toggleAllFolds();
+    expect(pane.controller.text, text);
+    expect(pane.results.last.display, '240');
+  });
+
+  test('selection totals use unrounded amounts and an exclusive end', () {
+    const text = '\$1 / 3\n\$1 / 3\n\$1 / 3\n\$500';
+    final pane = paneWith(text);
+    pane.controller.selection = TextSelection(
+      baseOffset: 0,
+      extentOffset: text.indexOf(r'$500'),
+    );
+    expect(pane.selectionSummary, (3, r'$1.00'));
+  });
 
   test('folding replaces a section body with one summary line', () {
     final r = foldDocument(doc, {0});

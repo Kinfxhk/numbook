@@ -46,6 +46,8 @@ void main() {
     expect(one('2h 30m + 45m'), '3 h 15 min');
     expect(one('3 hours 20 minutes in minutes'), '200 min');
     expect(one('1h - 20m'), '40 min');
+    expect(one('3h - 1h 30m'), '1 h 30 min');
+    expect(one('3h - 1h 30m + 10m'), '1 h 40 min');
   });
 
   test('a lone m stays metres, not minutes', () {
@@ -66,6 +68,39 @@ void main() {
     expect(one('1e3'), '1,000');
     expect(one('2.5e-3'), '0.0025');
     expect(one('1e3 + 1'), '1,001');
+  });
+
+  test('scientific notation keeps the full double exponent range', () {
+    expect(one('1e19'), '1e+19');
+    expect(one('1e100 / 1e99'), '10');
+    expect(one('round(1.25, 64)'), '1.25');
+    expect(one('round(1e300, 20)'), '1e+300');
+    final eu = SheetEngine(format: NumberFormat.eu);
+    expect(eu.evaluate(['1,25e100']).single.display, '1,25e+100');
+  });
+
+  test('an oversized exponent cannot break the rest of a sheet', () {
+    final rows = engine.evaluate(['1e999999999999999999999999', '7', 'sum']);
+    expect(rows.first.engineError, isTrue);
+    expect(rows.last.display, '7');
+  });
+
+  test('round and money displays round decimal ties away from zero', () {
+    expect(one('round(1.005, 2)'), '1.01');
+    expect(one('round(-1.005, 2)'), '-1.01');
+    expect(one('round(1.004999999, 2)'), '1');
+    expect(one('round(125, -1)'), '130');
+    expect(one(r'$2.675'), r'$2.68');
+    expect(one(r'-$1.005'), r'-$1.01');
+    expect(one(r'$1.005 * 2'), r'$2.01');
+  });
+
+  test('commas before three digits still separate function arguments', () {
+    expect(one('max(2,100)'), '100');
+    expect(one('pow(2,100)'), one('2^100'));
+    expect(one('sqrt(1,600)'), '40');
+    expect(one('max(1,200; 500)'), '1,200');
+    expect(one('1,200 + 500'), '1,700');
   });
 
   test('a defined variable still multiplies', () {
@@ -95,6 +130,15 @@ void main() {
     // The dashes inside the date used to win: "2026-01-01 + 2 weeks" was 2,026 weeks.
     expect(one('2026-01-01 + 2 weeks'), '15 January 2026');
     expect(one('2026-01-01 - 30 days'), '2 December 2025');
+  });
+
+  test('clock arithmetic displays the time and rejects invalid ISO times', () {
+    expect(one('now'), '31 October 2026 at 9:00 AM');
+    expect(one('now + 90 minutes'), '31 October 2026 at 10:30 AM');
+    expect(one('today + 5m'), '31 October 2026 at 12:05 AM');
+    expect(one('2026-11-01T15:45'), '1 November 2026 at 3:45 PM');
+    expect(one('2026-11-01 25:15'), isNull);
+    expect(one('2026-11-01T15:70'), isNull);
   });
 
   test('temperature converts exactly, and a sign belongs to the number', () {

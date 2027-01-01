@@ -168,14 +168,10 @@ class DateParser {
       final y = int.parse(iso.group(1)!);
       final m = int.parse(iso.group(2)!);
       final d = int.parse(iso.group(3)!);
-      if (!_isRealDate(y, m, d)) return null;
-      return DateTime(
-        y,
-        m,
-        d,
-        iso.group(4) == null ? 0 : int.parse(iso.group(4)!),
-        iso.group(5) == null ? 0 : int.parse(iso.group(5)!),
-      );
+      final hour = int.parse(iso.group(4) ?? '0');
+      final minute = int.parse(iso.group(5) ?? '0');
+      if (!_isRealDate(y, m, d) || hour > 23 || minute > 59) return null;
+      return DateTime(y, m, d, hour, minute);
     }
 
     // time only: 3pm, 3:30pm, 15:30
