@@ -451,8 +451,7 @@ class Evaluator {
         if (!f.isFinite || f == 0) {
           return const ErrorValue('round needs a number');
         }
-        final scaled = v * f;
-        return NumValue(scaled.isFinite ? scaled.roundToDouble() / f : v);
+        return NumValue(roundDecimal(v, dp));
       case 'ceil':
         return NumValue((n(0) ?? 0).ceilToDouble());
       case 'floor':

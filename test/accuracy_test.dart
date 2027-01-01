@@ -85,6 +85,16 @@ void main() {
     expect(rows.last.display, '7');
   });
 
+  test('round and money displays round decimal ties away from zero', () {
+    expect(one('round(1.005, 2)'), '1.01');
+    expect(one('round(-1.005, 2)'), '-1.01');
+    expect(one('round(1.004999999, 2)'), '1');
+    expect(one('round(125, -1)'), '130');
+    expect(one(r'$2.675'), r'$2.68');
+    expect(one(r'-$1.005'), r'-$1.01');
+    expect(one(r'$1.005 * 2'), r'$2.01');
+  });
+
   test('commas before three digits still separate function arguments', () {
     expect(one('max(2,100)'), '100');
     expect(one('pow(2,100)'), one('2^100'));
