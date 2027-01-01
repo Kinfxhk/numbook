@@ -57,6 +57,18 @@ class Evaluator {
         if (value is NumValue && value.unit == null) {
           return eval(NumberNode(value.value * scale, unit));
         }
+        // A currency on a reference requests that currency. Never relabel
+        // money at face value or silently return an unrelated typed answer.
+        if (unit != null && unit.dims['currency'] == 1) {
+          if (value is! MoneyValue) {
+            return ErrorValue('cannot convert to ${unit.id}');
+          }
+          final amount = _toCurrency(value, unit.id);
+          if (amount == null) {
+            return ErrorValue('no rate for ${value.currency}->${unit.id}');
+          }
+          return MoneyValue(amount.value * scale, amount.currency);
+        }
         return value;
       case PercentNode(:final operand):
         final inner = eval(operand);

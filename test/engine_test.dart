@@ -564,6 +564,27 @@ void main() {
     expect(one('10% tax'), '10%');
   });
 
+  test('currency references convert money and reject incompatible values', () {
+    final fx = SheetEngine(rates: {'USD': 1, 'HKD': 8});
+    for (final ref in ['prev', 'line 1', 'ln 1']) {
+      LineResult result(String source, String expression) =>
+          fx.evaluate([source, expression]).last;
+
+      expect(result(r'HK$24', 'USD $ref').display, r'$3.00');
+      expect(result(r'$3', r'HK$' + ref).display, r'HK$24.00');
+      expect(result(r'$3', '$ref HKD').display, r'HK$24.00');
+      expect(result('€3', 'EUR $ref').display, '€3.00');
+      expect(result('€3', 'USD $ref').error, 'no rate for EUR->USD');
+      for (final source in ['5 kg', '25%', '2026-04-05', '2h 30m']) {
+        for (final expression in ['USD $ref', r'$' + ref, '$ref USD']) {
+          final row = result(source, expression);
+          expect(row.engineError, isTrue, reason: '$source → $expression');
+          expect(row.display, isNull);
+        }
+      }
+    }
+  });
+
   test('percentage phrases resolve amounts without reformatting references', () {
     final eu = SheetEngine(format: NumberFormat.eu);
     String? result(String input) => eu.evaluate(['2,5', input]).last.display;
