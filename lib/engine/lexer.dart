@@ -357,6 +357,11 @@ class Lexer {
       final c = src[_i];
       // "30乘3": 乘 is a word, the 3 after it is a number
       if (cjkStart && _isDigit(c)) break;
+      // Keep "prev/prev" and "prev%" separate from unit names like MB/s.
+      if ((c == '/' || c == '%') &&
+          src.substring(start, _i).toLowerCase() == 'prev') {
+        break;
+      }
       if (_isLetter(c) ||
           _isDigit(c) ||
           c == '_' ||

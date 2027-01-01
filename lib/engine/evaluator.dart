@@ -10,7 +10,7 @@ class EvalContext {
   final Map<String, double> rates; // 1 USD = rates[ccy]
   final DateTime now;
   final Value? prev;
-  final List<Value> above;
+  final List<Value?> above;
 
   /// Line labels: the first word of an earlier line -> its answer.
   final Map<String, Value> labels;
@@ -21,7 +21,7 @@ class EvalContext {
     Map<String, Value>? vars,
     Map<String, double>? rates,
     this.prev,
-    List<Value>? above,
+    List<Value?>? above,
     Map<String, Value>? labels,
   }) : vars = vars ?? {},
        labels = labels ?? const {},
@@ -47,6 +47,14 @@ class Evaluator {
         return MoneyValue(value, currency);
       case VarNode(:final name):
         return _var(name);
+      case LineRefNode(:final line):
+        final value = line == null
+            ? ctx.prev
+            : line > 0 && line <= ctx.above.length
+            ? ctx.above[line - 1]
+            : null;
+        if (value == null || value is ErrorValue) throw UnresolvedReference();
+        return value;
       case PercentNode(:final operand):
         final inner = eval(operand);
         if (inner is NumValue) return PercentValue(inner.value / 100);
@@ -526,3 +534,5 @@ class UnresolvedWord implements Exception {
   @override
   String toString() => name;
 }
+
+class UnresolvedReference implements Exception {}

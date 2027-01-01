@@ -499,6 +499,45 @@ void main() {
     expect(numAt('(1,5)+2'), closeTo(3.5, 1e-9));
   });
 
+  test('references retain dates, durations, percentages and decimal arguments', () {
+    final rows = engine.evaluate([
+      '2026-04-05',
+      'line 1',
+      'prev + 1 day',
+      '2h 30m',
+      'line 4 + 15 min',
+    ]);
+    expect(rows[1].display, '5 April 2026');
+    expect(rows[2].display, '6 April 2026');
+    expect(rows[4].display, '2 h 45 min');
+    final eu = SheetEngine(format: NumberFormat.eu);
+    expect(eu.evaluate(['12,5%', '200 * prev']).last.display, '25');
+    expect(eu.evaluate(['1,25', 'min(line 1,2)']).last.display, '1,25');
+    expect(eu.evaluate(['1,25', 'min(prev,2)']).last.display, '1,25');
+    expect(engine.evaluate(['25', 'prev% of 200']).last.display, '50');
+    expect(engine.evaluate(['25', 'prev/prev']).last.display, '1');
+    expect(one('line 999 + 4'), isNull);
+    expect(one('ln(1)'), '0');
+    expect(one('ln1'), '0');
+    expect(engine.evaluate(['8', 'ln 1']).last.display, '8');
+  });
+
+  test('financial phrases parse the configured decimal and group marks', () {
+    final eu = SheetEngine(format: NumberFormat.eu);
+    const phrase = 'compound interest 1.000,50 at 10% for 1 year';
+    expect(eu.evaluate([phrase]).single.display, '1.100,55');
+    const rate = 'compound interest 100 at 2,5% for 2 years';
+    expect(eu.evaluate([rate]).single.display, '105,0625');
+    const period = 'compound interest 100 at 21% for 0,5 years';
+    expect(eu.evaluate([period]).single.display, '110');
+    expect(eu.evaluate(['12,5% off 100']).single.display, '87,5');
+    expect(eu.explain('12,5% off 100').last, '= 87,5');
+    expect(eu.evaluate(['2,5% of what is 5']).single.display, '200');
+    expect(eu.evaluate(['百分之2,5的幾是5']).single.display, '200');
+    expect(one('compound interest 1,000.50 at 10% for 1 year'), '1,100.55');
+    expect(one('compound interest 1,23 at 10% for 1 year'), isNull);
+  });
+
   test('money aggregates handle average, min, max, and reject mixed units', () {
     final avg = engine.evaluate([r'$10', r'$30', 'average']);
     expect(avg[2].display, r'$20.00');

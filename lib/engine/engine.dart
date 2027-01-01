@@ -79,6 +79,15 @@ class SheetEngine {
 
   static const _subtotalWords = {'subtotal', '小計', '小计'};
 
+  static final _off = RegExp(
+    r'^([\d.,]+)\s*%\s+off\s+(.*)$',
+    caseSensitive: false,
+  );
+  static final _compoundInterest = RegExp(
+    r'^(?:compound\s+interest|compounding)\s+([\d.,]+)\s*(?:at|@)\s*([\d.,]+)\s*%\s+(?:for|over)\s+(.+)$',
+    caseSensitive: false,
+  );
+
   final UnitRegistry units;
   final DateParser dates;
 
@@ -123,6 +132,8 @@ class SheetEngine {
           return '${formatNumber(value, format: format)} $currency';
         case VarNode(:final name):
           return name;
+        case LineRefNode(:final line):
+          return line == null ? 'prev' : 'line $line';
         case PercentNode(:final operand):
           return '${walk(operand)}%';
         case UnaryNode(:final op, :final operand):
@@ -235,22 +246,16 @@ class SheetEngine {
     if (surcharge != null && surcharge is! ErrorValue) {
       return [body, '= ${_compact(surcharge)}'];
     }
-    final off = RegExp(
-      r'^([\d.]+)\s*%\s+off\s+(.*)$',
-      caseSensitive: false,
-    ).firstMatch(body);
+    final off = _off.firstMatch(body);
     if (off != null) {
-      final p = double.tryParse(off.group(1)!);
+      final p = _phraseNumber(off.group(1)!);
       final res = evaluate([body]).first;
       if (p != null && res.display != null) {
         final keep = formatNumber(100 - p, format: format);
         return ['${off.group(2)!.trim()} × $keep%', '= ${res.display!}'];
       }
     }
-    final ci = RegExp(
-      r'^(?:compound\s+interest|compounding)\s+([\d.,]+)\s*(?:at|@)\s*([\d.]+)\s*%\s+(?:for|over)\s+(.+)$',
-      caseSensitive: false,
-    ).firstMatch(body);
+    final ci = _compoundInterest.firstMatch(body);
     if (ci != null) {
       final res = evaluate([body]).first;
       if (res.display != null) {
@@ -500,6 +505,7 @@ class SheetEngine {
       rates: rates,
       labels: labels,
       prev: values.isEmpty ? null : values.last,
+      above: values,
     );
 
     // "Topstep: −$10,408.52" — a label in front of the value
@@ -800,11 +806,11 @@ class SheetEngine {
 
     // "5% of what is 150"
     final pctWhat = RegExp(
-      r'^([\d.]+)\s*%\s+of\s+what\s+is\s+(.*)$',
+      r'^([\d.,]+)\s*%\s+of\s+what\s+is\s+(.*)$',
       caseSensitive: false,
     ).firstMatch(body);
     if (pctWhat != null) {
-      final p = double.tryParse(pctWhat.group(1)!);
+      final p = _phraseNumber(pctWhat.group(1)!);
       final b = _numOf(
         _parseValue(
           pctWhat.group(2)!,
@@ -818,26 +824,21 @@ class SheetEngine {
     }
 
     // "compound interest 5000 at 7.5% for 3 years"
-    final ci = RegExp(
-      r'^(?:compound\s+interest|compounding)\s+([\d.,]+)\s*(?:at|@)\s*([\d.]+)\s*%\s+(?:for|over)\s+(.+)$',
-      caseSensitive: false,
-    ).firstMatch(body);
+    final ci = _compoundInterest.firstMatch(body);
     if (ci != null) {
-      final principal = double.tryParse(ci.group(1)!.replaceAll(',', ''));
-      final rate = double.tryParse(ci.group(2)!);
+      final principal = _phraseNumber(ci.group(1)!);
+      final rate = _phraseNumber(ci.group(2)!);
       final years = _years(ci.group(3)!);
       if (principal != null && rate != null && years != null) {
         return NumValue(principal * math.pow(1 + rate / 100, years).toDouble());
       }
+      return null;
     }
 
     // "25% off 159.99"
-    final off = RegExp(
-      r'^([\d.]+)\s*%\s+off\s+(.*)$',
-      caseSensitive: false,
-    ).firstMatch(body);
+    final off = _off.firstMatch(body);
     if (off != null) {
-      final p = double.tryParse(off.group(1)!);
+      final p = _phraseNumber(off.group(1)!);
       final v = _parseValue(
         off.group(2)!,
         ctx,
@@ -1091,41 +1092,18 @@ class SheetEngine {
     required int sectionStart,
     required int current,
   }) {
-    // line references: "line 3", "#3", "prev"
-    var expanded = src.replaceAllMapped(
-      RegExp(r'\b(?:line|ln)\s+(\d+)\b', caseSensitive: false),
-      (m) {
-        final idx = int.parse(m.group(1)!) - 1;
-        final v = idx >= 0 && idx < values.length ? values[idx] : null;
-        final lit = v == null ? null : _literal(v);
-        return lit ?? m.group(0)!;
-      },
-    );
-    expanded = expanded.replaceAllMapped(
-      RegExp(r'\bprev\b', caseSensitive: false),
-      (m) {
-        final v = ctx.prev;
-        final lit = v == null ? null : _literal(v);
-        return lit ?? m.group(0)!;
-      },
-    );
-
-    // A reference to a line that has no answer must not turn into its number.
-    if (RegExp(r'\b(?:line|ln)\s+\d+\b', caseSensitive: false).hasMatch(expanded)) {
-      throw UnresolvedWord(expanded);
-    }
-
     // Soulver's "read past" behaviour: if the line starts with prose, retry
     // the expression starting at each later word boundary. "買嘢 4300 x 30%"
     // still answers.
     Object? lastError;
-    final candidates = strict
-        ? [expanded]
-        : _candidates(expanded).take(8).toList();
+    final candidates = strict ? [src] : _candidates(src).take(8).toList();
     for (final candidate in candidates) {
       try {
         final node = Parser.parseExpression(candidate, units, format: format);
         return Evaluator(ctx).eval(node);
+      } on UnresolvedReference {
+        // Never retry a missing "line 3" as just the number 3.
+        return null;
       } catch (e) {
         lastError = e;
       }
@@ -1170,8 +1148,6 @@ class SheetEngine {
       final body = '$numText ${v.currency}';
       return _needsLiteralParens(numText) ? '($body)' : body;
     }
-    if (v is DateValue) return '${v.date.year}-${v.date.month}-${v.date.day}';
-    if (v is PercentValue) return '${v.ratio * 100}%';
     return null;
   }
 
@@ -1595,23 +1571,28 @@ class SheetEngine {
     }
 
     final inverse = RegExp(
-      r'^(?:百分之\s*([\d.]+)|([\d.]+)\s*%)\s*(?:的|嘅)\s*[幾几]多?\s*(?:是|係)\s*(.+)$',
+      r'^(?:百分之\s*([\d.,]+)|([\d.,]+)\s*%)\s*(?:的|嘅)\s*[幾几]多?\s*(?:是|係)\s*(.+)$',
     ).firstMatch(body);
     if (inverse != null) {
-      final p = double.tryParse(inverse.group(1) ?? inverse.group(2)!);
+      final p = _phraseNumber(inverse.group(1) ?? inverse.group(2)!);
       final b = numAt(inverse.group(3)!);
       if (p != null && b != null && p != 0) return NumValue(b / (p / 100));
     }
     return null;
   }
 
+  double? _phraseNumber(String text) {
+    final tokens = Lexer(text, format: format).tokenize();
+    return tokens.length == 1 ? tokens.single.num : null;
+  }
+
   double? _years(String s) {
     final m = RegExp(
-      r'([\d.]+)\s*(years?|months?|weeks?|days?)',
+      r'^([\d.,]+)\s*(years?|months?|weeks?|days?)$',
       caseSensitive: false,
-    ).firstMatch(s);
-    if (m == null) return double.tryParse(s.trim());
-    final n = double.tryParse(m.group(1)!);
+    ).firstMatch(s.trim());
+    if (m == null) return _phraseNumber(s.trim());
+    final n = _phraseNumber(m.group(1)!);
     if (n == null) return null;
     return switch (m.group(2)!.toLowerCase()) {
       'year' || 'years' => n,

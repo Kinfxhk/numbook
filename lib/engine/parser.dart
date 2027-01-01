@@ -23,6 +23,11 @@ class VarNode extends Node {
   const VarNode(this.name);
 }
 
+class LineRefNode extends Node {
+  final int? line; // one-based, or null for prev
+  const LineRefNode(this.line);
+}
+
 class PercentNode extends Node {
   final Node operand;
   const PercentNode(this.operand);
@@ -610,6 +615,20 @@ class Parser {
     if (c.type == TokType.word) {
       final w = c.text;
       final lower = w.toLowerCase();
+
+      if (lower == 'prev') {
+        _p++;
+        return _percentSuffix(const LineRefNode(null));
+      }
+      if ((lower == 'line' || lower == 'ln') && _p + 1 < tokens.length) {
+        final next = tokens[_p + 1];
+        if (next.type == TokType.number &&
+            next.pos > c.pos + w.length &&
+            RegExp(r'^\d+$').hasMatch(next.text)) {
+          _p += 2;
+          return _percentSuffix(LineRefNode(int.tryParse(next.text) ?? 0));
+        }
+      }
 
       // currency code as a prefix: "USD 100"
       if (lower.length == 3 && _isCurrencyCode(lower)) {
