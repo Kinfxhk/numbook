@@ -193,6 +193,7 @@ String formatNumber(
 
   if (s.contains('e')) {
     s = s.replaceAll(RegExp(r'0+e'), 'e').replaceAll(RegExp(r'\.e'), 'e');
+    s = s.replaceFirst('.', format.decimal);
     if (s.startsWith('-') || s.startsWith('+')) return s;
     return v < 0 ? '-$s' : s;
   }

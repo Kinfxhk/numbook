@@ -273,6 +273,15 @@ class SheetEngine {
     return _run(lines, tags, collect: false);
   }
 
+  // A non-finite answer would poison later totals and cannot be JSON-encoded.
+  bool _isFinite(Value? v) => switch (v) {
+    NumValue(:final value) || MoneyValue(:final value) => value.isFinite,
+    PercentValue(:final ratio) => ratio.isFinite,
+    DurationValue(:final seconds) => seconds.isFinite,
+    ListValue(:final items) => items.every(_isFinite),
+    _ => true,
+  };
+
   List<LineResult> _run(
     List<String> lines,
     Map<String, List<Value>> tags, {
@@ -329,7 +338,7 @@ class SheetEngine {
           : trimmed.substring(0, trimmed.lastIndexOf('#')).trim();
 
       try {
-        final value = _evalLine(
+        final result = _evalLine(
           body,
           vars: vars,
           values: values,
@@ -341,6 +350,9 @@ class SheetEngine {
           leafAt: leafAt,
           labels: labels,
         );
+        final value = _isFinite(result)
+            ? result
+            : const ErrorValue('non-finite result');
         final lowerBody = normalizeMathSource(body).trim().toLowerCase();
         if (_subtotalWords.contains(lowerBody) && !vars.containsKey(lowerBody)) {
           subtotalStart = i + 1;
@@ -1875,7 +1887,7 @@ class SheetEngine {
     if (at.length != 1) return null;
     final i = at.single;
     final v = tokens[i].num;
-    if (v == null) return null;
+    if (v == null || !v.isFinite) return null;
     // the sign is its own token; a minus on the first token or right after
     // an opening paren is unary
     if (i > 0 &&

@@ -1,5 +1,3 @@
-import 'dart:math' as math;
-
 import 'values.dart';
 
 enum TokType { number, word, op, lparen, rparen, comma, currency, tag }
@@ -197,7 +195,10 @@ class Lexer {
       final c = src[_i];
       if (_isDigit(c)) {
         _i++;
-      } else if (c == format.group && !sawDot && _groupAhead()) {
+      } else if (c == format.group &&
+          !sawDot &&
+          !_isArgSeparator() &&
+          _groupAhead()) {
         _i++; // thousands / grouping separator
       } else if (c == format.decimal &&
           !sawDot &&
@@ -212,7 +213,6 @@ class Lexer {
     }
     var raw = src.substring(start, _i).replaceAll(format.group, '');
     raw = raw.replaceAll(format.decimal, '.');
-    var value = double.parse(raw);
     // 1e3 / 2.5E-4 — scientific notation, but not `1e` or `2em` (a word follows)
     if (_i + 1 < src.length &&
         (src[_i] == 'e' || src[_i] == 'E') &&
@@ -229,9 +229,11 @@ class Lexer {
       if (_i < src.length && _isLetter(src[_i])) {
         _i = expStart; // `1e3kg` is not a number we understand: stop at `1`
       } else {
-        value *= math.pow(10, int.parse(src.substring(expStart + 1, _i)));
+        // Parse the whole literal as a double. Integer powers overflow at 10^19.
+        raw += src.substring(expStart, _i);
       }
     }
+    var value = double.parse(raw);
     // 5k / 1.5k shorthand; "5m" stays metres, "5b" stays bits
     if (_i < src.length && (src[_i] == 'k' || src[_i] == 'K')) {
       final next = _i + 1 < src.length ? src[_i + 1] : ' ';
@@ -255,7 +257,7 @@ class Lexer {
   /// that does not use `;` as its separator. A bare `1,5`, `(1,5)`,
   /// `sqrt(2,25)`, and `min(1,5; 2,5)` keep the EU decimal.
   bool _isArgSeparator() =>
-      format.decimal == ',' && _parenIsCall.isNotEmpty && _parenIsCall.last;
+      src[_i] == ',' && _parenIsCall.isNotEmpty && _parenIsCall.last;
 
   bool _parenHasSemicolon(int openIndex) {
     var depth = 0;

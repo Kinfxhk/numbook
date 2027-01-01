@@ -68,6 +68,29 @@ void main() {
     expect(one('1e3 + 1'), '1,001');
   });
 
+  test('scientific notation keeps the full double exponent range', () {
+    expect(one('1e19'), '1e+19');
+    expect(one('1e100 / 1e99'), '10');
+    expect(one('round(1.25, 64)'), '1.25');
+    expect(one('round(1e300, 20)'), '1e+300');
+    final eu = SheetEngine(format: NumberFormat.eu);
+    expect(eu.evaluate(['1,25e100']).single.display, '1,25e+100');
+  });
+
+  test('an oversized exponent cannot break the rest of a sheet', () {
+    final rows = engine.evaluate(['1e999999999999999999999999', '7', 'sum']);
+    expect(rows.first.engineError, isTrue);
+    expect(rows.last.display, '7');
+  });
+
+  test('commas before three digits still separate function arguments', () {
+    expect(one('max(2,100)'), '100');
+    expect(one('pow(2,100)'), one('2^100'));
+    expect(one('sqrt(1,600)'), '40');
+    expect(one('max(1,200; 500)'), '1,200');
+    expect(one('1,200 + 500'), '1,700');
+  });
+
   test('a defined variable still multiplies', () {
     final r = engine.evaluate(['rent = 2500', 'rent * 12']);
     expect(r.last.display, '30,000');

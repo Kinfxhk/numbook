@@ -439,11 +439,12 @@ class Evaluator {
           }
           dp = rawDp.round();
         }
-        final f = math.pow(10, dp).toDouble();
+        final f = math.pow(10.0, dp).toDouble();
         if (!f.isFinite || f == 0) {
           return const ErrorValue('round needs a number');
         }
-        return NumValue((v * f).roundToDouble() / f);
+        final scaled = v * f;
+        return NumValue(scaled.isFinite ? scaled.roundToDouble() / f : v);
       case 'ceil':
         return NumValue((n(0) ?? 0).ceilToDouble());
       case 'floor':
