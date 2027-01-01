@@ -360,9 +360,10 @@ class SheetEngine {
         final isAgg = _isAggregateLine(lowerBody) || _isSummaryLabel(body);
         final isGrand = _grandWords.contains(lowerBody) && !vars.containsKey(lowerBody);
         values.add(value);
-        leafAt.add(value is ErrorValue || isAgg ? null : value);
-        if (collect && tag != null && value != null) {
-          tags.putIfAbsent(tag.toLowerCase(), () => []).add(value);
+        final leaf = value is ErrorValue || isAgg ? null : value;
+        leafAt.add(leaf);
+        if (collect && tag != null && leaf != null) {
+          tags.putIfAbsent(tag.toLowerCase(), () => []).add(leaf);
         }
         // the first word of a line names it for later references
         final label = isAgg ? null : labelOf(body);
@@ -1687,6 +1688,17 @@ class SheetEngine {
     };
   }
 
+  /// Total already evaluated rows without re-parsing rounded display strings.
+  String? totalDisplay(Iterable<LineResult> rows, {bool allowMixed = true}) {
+    final total = _grandTotal([
+      for (final row in rows)
+        if (!row.isSummary && row.value != null) row.value!,
+    ]);
+    if (total is ErrorValue || !_isFinite(total)) return null;
+    if (!allowMixed && total is ListValue) return null;
+    return formatValue(total, format: format);
+  }
+
   /// Every answer above the line, grouped by unit. Mixed dimensions come back
   /// as a list ("6.36 kg, 2 m") instead of a fake single number.
   Value _grandTotal(List<Value> items) {
@@ -1695,19 +1707,9 @@ class SheetEngine {
     final out = <Value>[];
 
     if (money.isNotEmpty) {
-      final base = money.first.currency;
-      var total = 0.0;
-      var ok = true;
-      for (final m in money) {
-        final from = rates[m.currency];
-        final to = rates[base];
-        if (from == null || to == null) {
-          ok = false;
-          break;
-        }
-        total += m.value / from * to;
-      }
-      if (ok) out.add(MoneyValue(total, base));
+      final total = _aggregate('sum', money);
+      if (total is ErrorValue) return total;
+      out.add(total);
     }
 
     final groups = <String, List<NumValue>>{};
@@ -1752,10 +1754,16 @@ class SheetEngine {
       final base = money.first.currency;
       final vals = <double>[];
       for (final m in money) {
+        if (m.currency == base) {
+          vals.add(m.value);
+          continue;
+        }
         final from = rates[m.currency];
         final to = rates[base];
-        if (from == null || to == null) return const ErrorValue('no rate');
-        vals.add(m.currency == base ? m.value : m.value / from * to);
+        if (from == null || to == null || from <= 0 || to <= 0) {
+          return const ErrorValue('no rate');
+        }
+        vals.add(m.value / from * to);
       }
       final total = vals.fold<double>(0, (a, b) => a + b);
       switch (op) {

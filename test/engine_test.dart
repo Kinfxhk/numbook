@@ -186,6 +186,30 @@ void main() {
     expect(r[3].display, '400');
   });
 
+  test('tagged totals exclude tagged summaries, even for forward references', () {
+    final rows = engine.evaluate([
+      'total of #food',
+      '10 #food',
+      '20 #food',
+      'subtotal #food',
+      'total of #food',
+    ]);
+    expect(rows.first.display, '30');
+    expect(rows.last.display, '30');
+  });
+
+  test('missing rates never drop the money portion of a grand total', () {
+    final fx = SheetEngine(rates: const {'USD': 1});
+    final rows = fx.evaluate(['1 EUR', '2 EUR', 'sum', 'grand total']);
+    expect(rows[2].display, '€3.00');
+    expect(rows[3].display, '€3.00');
+    final mixed = fx.evaluate(['1 EUR', '2 USD', '5', 'grand total']);
+    expect(mixed.last.error, 'no rate');
+    expect(mixed.last.display, isNull);
+    fx.rates = const {'USD': 1, 'EUR': 0};
+    expect(fx.evaluate(['1 EUR', '2 USD', 'sum']).last.error, 'no rate');
+  });
+
   test('x as multiplication and trailing words', () {
     expect(one('4300 x 30%'), '1,290');
     expect(one(r'$500 x 3'), r'$1,500.00');
