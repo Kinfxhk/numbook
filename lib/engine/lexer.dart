@@ -330,8 +330,22 @@ class Lexer {
     'random',
   };
 
+  static final _percentBeforeReference = RegExp(
+    r'(?:(?:的|嘅)?百分之|的|嘅|の|의)(?=prev\b|(?:line|ln)\s+\d)',
+    caseSensitive: false,
+  );
+
   void _word() {
     final start = _i;
+    // Keep the particle and amount separate in "200的prev%" and "百分之line 1".
+    if (_isCjk(src[start])) {
+      final particle = _percentBeforeReference.matchAsPrefix(src, start);
+      if (particle != null) {
+        _i = particle.end;
+        out.add(Token(TokType.word, particle[0]!, start));
+        return;
+      }
+    }
     // "sin30" / "sqrt16": function name glued to its argument
     var j = _i;
     while (j < src.length && _isLetter(src[j]) && !_isCjk(src[j])) {
@@ -358,7 +372,8 @@ class Lexer {
       // "30乘3": 乘 is a word, the 3 after it is a number
       if (cjkStart && _isDigit(c)) break;
       // Keep "prev/prev" and "prev%" separate from unit names like MB/s.
-      if ((c == '/' || c == '%') &&
+      if (_i - start == 4 &&
+          (c == '/' || c == '%' || '的嘅の의'.contains(c)) &&
           src.substring(start, _i).toLowerCase() == 'prev') {
         break;
       }

@@ -79,12 +79,14 @@ class SheetEngine {
 
   static const _subtotalWords = {'subtotal', '小計', '小计'};
 
+  static const _amount = r'(?:[\d.,]+|prev|(?:line|ln)\s+\d+)';
   static final _off = RegExp(
-    r'^([\d.,]+)\s*%\s+off\s+(.*)$',
+    '^($_amount)' r'\s*%\s+off\s+(.*)$',
     caseSensitive: false,
   );
   static final _compoundInterest = RegExp(
-    r'^(?:compound\s+interest|compounding)\s+([\d.,]+)\s*(?:at|@)\s*([\d.,]+)\s*%\s+(?:for|over)\s+(.+)$',
+    r'^(?:compound\s+interest|compounding)\s+'
+    '($_amount)' r'\s*(?:at|@)\s*' '($_amount)' r'\s*%\s+(?:for|over)\s+(.+)$',
     caseSensitive: false,
   );
 
@@ -248,7 +250,7 @@ class SheetEngine {
     }
     final off = _off.firstMatch(body);
     if (off != null) {
-      final p = _phraseNumber(off.group(1)!);
+      final p = _phraseNumber(off.group(1)!, ctx);
       final res = evaluate([body]).first;
       if (p != null && res.display != null) {
         final keep = formatNumber(100 - p, format: format);
@@ -808,11 +810,11 @@ class SheetEngine {
 
     // "5% of what is 150"
     final pctWhat = RegExp(
-      r'^([\d.,]+)\s*%\s+of\s+what\s+is\s+(.*)$',
+      '^($_amount)' r'\s*%\s+of\s+what\s+is\s+(.*)$',
       caseSensitive: false,
     ).firstMatch(body);
     if (pctWhat != null) {
-      final p = _phraseNumber(pctWhat.group(1)!);
+      final p = _phraseNumber(pctWhat.group(1)!, ctx);
       final b = _numOf(
         _parseValue(
           pctWhat.group(2)!,
@@ -828,9 +830,9 @@ class SheetEngine {
     // "compound interest 5000 at 7.5% for 3 years"
     final ci = _compoundInterest.firstMatch(body);
     if (ci != null) {
-      final principal = _phraseNumber(ci.group(1)!);
-      final rate = _phraseNumber(ci.group(2)!);
-      final years = _years(ci.group(3)!);
+      final principal = _phraseNumber(ci.group(1)!, ctx);
+      final rate = _phraseNumber(ci.group(2)!, ctx);
+      final years = _years(ci.group(3)!, ctx);
       if (principal != null && rate != null && years != null) {
         return NumValue(principal * math.pow(1 + rate / 100, years).toDouble());
       }
@@ -840,7 +842,7 @@ class SheetEngine {
     // "25% off 159.99"
     final off = _off.firstMatch(body);
     if (off != null) {
-      final p = _phraseNumber(off.group(1)!);
+      final p = _phraseNumber(off.group(1)!, ctx);
       final v = _parseValue(
         off.group(2)!,
         ctx,
@@ -1572,28 +1574,35 @@ class SheetEngine {
     }
 
     final inverse = RegExp(
-      r'^(?:百分之\s*([\d.,]+)|([\d.,]+)\s*%)\s*(?:的|嘅)\s*[幾几]多?\s*(?:是|係)\s*(.+)$',
+      r'^(?:百分之\s*' '($_amount)|($_amount)' r'\s*%)\s*(?:的|嘅)\s*[幾几]多?\s*(?:是|係)\s*(.+)$',
+      caseSensitive: false,
     ).firstMatch(body);
     if (inverse != null) {
-      final p = _phraseNumber(inverse.group(1) ?? inverse.group(2)!);
+      final p = _phraseNumber(inverse.group(1) ?? inverse.group(2)!, ctx);
       final b = numAt(inverse.group(3)!);
       if (p != null && b != null && p != 0) return NumValue(b / (p / 100));
     }
     return null;
   }
 
-  double? _phraseNumber(String text) {
-    final tokens = Lexer(text, format: format).tokenize();
-    return tokens.length == 1 ? tokens.single.num : null;
+  double? _phraseNumber(String text, EvalContext ctx) {
+    final node = Parser(text, units, format: format).parseAmount();
+    if (node == null) return null;
+    try {
+      final value = Evaluator(ctx).eval(node);
+      return value is NumValue && value.unit == null ? value.value : null;
+    } on UnresolvedReference {
+      return null;
+    }
   }
 
-  double? _years(String s) {
+  double? _years(String s, EvalContext ctx) {
     final m = RegExp(
-      r'^([\d.,]+)\s*(years?|months?|weeks?|days?)$',
+      '^($_amount)' r'\s*(years?|months?|weeks?|days?)$',
       caseSensitive: false,
     ).firstMatch(s.trim());
-    if (m == null) return _phraseNumber(s.trim());
-    final n = _phraseNumber(m.group(1)!);
+    if (m == null) return _phraseNumber(s.trim(), ctx);
+    final n = _phraseNumber(m.group(1)!, ctx);
     if (n == null) return null;
     return switch (m.group(2)!.toLowerCase()) {
       'year' || 'years' => n,

@@ -540,6 +540,42 @@ void main() {
     expect(rows[6].display, '2,000 g');
   });
 
+  test('numeric grammar accepts every spelling of a line reference', () {
+    for (final ref in ['prev', 'line 1', 'ln 1']) {
+      String? result(String input) => engine.evaluate(['3', input]).last.display;
+
+      expect(result('10 % $ref'), '1', reason: ref);
+      expect(result('min 10 $ref'), '3', reason: ref);
+      expect(result('pow 2 $ref'), '8', reason: ref);
+      expect(result('USD $ref'), r'$3.00', reason: ref);
+      expect(result(r'HK$' + ref), r'HK$3.00', reason: ref);
+      expect(result('百分之 $ref'), '3%', reason: ref);
+      expect(result('200的百分之 $ref'), '6', reason: ref);
+      expect(result('200 嘅 百分之 $ref%'), '6', reason: ref);
+      expect(result('200 の $ref%'), '6', reason: ref);
+    }
+    expect(engine.evaluate(['3', '200的prev%']).last.display, '6');
+    expect(engine.evaluate(['3', '百分之prev的200']).last.display, '6');
+    expect(engine.evaluate(['3', '200的百分之ln 1']).last.display, '6');
+    expect(one('min 10 prev'), isNull);
+    expect(one('10 % line 99'), isNull);
+    expect(one(r'$ln 99'), isNull);
+    expect(one('百分之 line 99'), isNull);
+    expect(one('10% tax'), '10%');
+  });
+
+  test('percentage phrases resolve amounts without reformatting references', () {
+    final eu = SheetEngine(format: NumberFormat.eu);
+    String? result(String input) => eu.evaluate(['2,5', input]).last.display;
+
+    expect(result('prev% off 100'), '97,5');
+    expect(result('line 1% of what is 5'), '200');
+    expect(result('百分之ln 1的幾是5'), '200');
+    expect(result('compound interest 100 at line 1% for 1 year'), '102,5');
+    expect(result('compound interest prev at 100% for 1 year'), '5');
+    expect(result('line 99% off 100'), isNull);
+  });
+
   test('a non-finite assignment cannot feed later calculations', () {
     final rows = engine.evaluate([
       'price = 1e999',

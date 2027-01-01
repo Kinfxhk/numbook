@@ -139,6 +139,12 @@ class Parser {
 
   Token? get cur => atEnd ? null : tokens[_p];
 
+  /// A single literal or line reference in a numeric phrase slot.
+  Node? parseAmount() {
+    final amount = _takeNumber();
+    return atEnd ? amount : null;
+  }
+
   Node parse({bool lenient = true}) {
     if (atEnd) throw ParseError('empty');
     final node = _additive();
@@ -389,11 +395,11 @@ class Parser {
         // "200的百分之5": the lexer glues a run of CJK, so the particle and
         // 百分之 arrive as one word when no digit sits between them.
         if (w == '的百分之' || w == '嘅百分之') {
-          final next = _p + 1 < tokens.length ? tokens[_p + 1] : null;
-          if (next != null && next.type == TokType.number) {
-            _p += 2;
-            if (_isOp('%')) _p++;
-            node = PercentOfNode(NumberNode(next.num!), node);
+          if (_numberLength(_p + 1) > 0) {
+            _p++;
+            final amount = _takeNumber()!;
+            _matchOp('%');
+            node = PercentOfNode(amount, node);
             continue;
           }
           break;
@@ -511,6 +517,7 @@ class Parser {
     'average',
     'prev',
     'line',
+    'ln',
     'at',
     'from',
     'now',
@@ -528,6 +535,54 @@ class Parser {
     '换算',
     '转',
   };
+
+  // Spaced "ln 1" refers to a row. "ln1" and "ln(1)" are logarithms.
+  int _numberLength(int index) {
+    if (index >= tokens.length) return 0;
+    final token = tokens[index];
+    if (token.type == TokType.number) return 1;
+    if (token.type != TokType.word) return 0;
+    final word = token.text.toLowerCase();
+    if (word == 'prev') return 1;
+    if ((word == 'line' || word == 'ln') && index + 1 < tokens.length) {
+      final next = tokens[index + 1];
+      if (next.type == TokType.number &&
+          next.pos > token.pos + token.text.length &&
+          RegExp(r'^\d+$').hasMatch(next.text)) {
+        return 2;
+      }
+    }
+    return 0;
+  }
+
+  /// Keep references typed until evaluation, including in numeric-only slots.
+  Node? _takeNumber({String? currency, bool suffixes = false}) {
+    final length = _numberLength(_p);
+    if (length == 0) return null;
+    final token = tokens[_p];
+    _p += length;
+    final line = length == 2 ? int.tryParse(tokens[_p - 1].text) ?? 0 : null;
+    if (currency != null) {
+      if (token.num != null) return MoneyNode(token.num!, currency);
+      return LineRefNode(line, 1, Unit(currency, const {'currency': 1}, 1));
+    }
+
+    var scale = 1.0;
+    Unit? unit;
+    if (suffixes) {
+      // Read "million" before the dynamic unit parser can claim it.
+      final factor = _scaleFactor(cur?.text.toLowerCase() ?? '');
+      if (factor != null) {
+        _p++;
+        scale = factor;
+      }
+      if (!const {'mod', 'modulo', '餘', '余'}.contains(cur?.text.toLowerCase())) {
+        unit = _readUnit(allowDynamic: true);
+      }
+    }
+    if (token.num == null) return LineRefNode(line, scale, unit);
+    return NumberNode(token.num! * scale, unit);
+  }
 
   Node _primary() {
     final c = cur;
@@ -569,89 +624,25 @@ class Parser {
       if (code == null) {
         throw ParseError('unknown currency');
       }
-      // HK$ / S$ / NT$ style: the word before was consumed? handled in lexer
-      final numTok = cur;
-      if (numTok == null || numTok.type != TokType.number) {
-        throw ParseError('expected amount after ${c.text}');
-      }
-      _p++;
-      return MoneyNode(_currencyScale(numTok.num!, code), code);
+      final amount = _takeNumber(currency: code);
+      if (amount == null) throw ParseError('expected amount after ${c.text}');
+      return amount;
     }
 
-    // A numeric reference can take the same scale and unit as a literal.
-    final word = c.type == TokType.word ? c.text.toLowerCase() : null;
-    int? line;
-    if ((word == 'line' || word == 'ln') && _p + 1 < tokens.length) {
-      final next = tokens[_p + 1];
-      if (next.type == TokType.number &&
-          next.pos > c.pos + c.text.length &&
-          RegExp(r'^\d+$').hasMatch(next.text)) {
-        line = int.tryParse(next.text) ?? 0;
-        _p++;
-      }
-    }
-    final reference = word == 'prev' || line != null;
-    if (c.type == TokType.number || reference) {
-      _p++;
-      var value = c.num ?? 1.0;
-      // "1.5 million", "200 thousand", "3 萬": a word that scales the number,
-      // and must be read before the unit grab turns it into one.
-      final scaleWord = cur;
-      if (scaleWord != null && scaleWord.type == TokType.word) {
-        final factor = _scaleFactor(scaleWord.text.toLowerCase());
-        if (factor != null) {
-          _p++;
-          value *= factor;
-        }
-      }
-      // "10 mod 3": the word after the number is an operator, not a unit.
-      final peek = cur;
-      final isMod =
-          peek != null &&
-          peek.type == TokType.word &&
-          const {'mod', 'modulo', '餘', '余'}.contains(peek.text.toLowerCase());
-      // currency word before number: "USD 100"
-      var unit = isMod ? null : _readUnit(allowDynamic: true);
-      if (reference) return _percentSuffix(LineRefNode(line, value, unit));
-      if (unit == null) {
-        final next = cur;
-        if (next != null && next.type == TokType.word) {
-          final w = next.text.toLowerCase();
-          final money = _moneyFromWord(w);
-          if (money != null) {
-            _p++;
-            value = _currencyScale(value, money);
-            return MoneyNode(value, money);
-          }
-        }
-      }
-      return _percentSuffix(NumberNode(value, unit));
-    }
+    final number = _takeNumber(suffixes: true);
+    if (number != null) return _percentSuffix(number);
 
     if (c.type == TokType.word) {
       final w = c.text;
       final lower = w.toLowerCase();
 
-      // currency code as a prefix: "USD 100"
-      if (lower.length == 3 && _isCurrencyCode(lower)) {
-        final next = tokens.length > _p + 1 ? tokens[_p + 1] : null;
-        if (next != null && next.type == TokType.number) {
-          _p++;
-          _p++;
-          return MoneyNode(
-            _currencyScale(next.num!, lower.toUpperCase()),
-            lower.toUpperCase(),
-          );
-        }
+      if (_isCurrencyCode(lower) && _numberLength(_p + 1) > 0) {
+        _p++;
+        return _takeNumber(currency: lower.toUpperCase())!;
       }
 
-      if (w == '百分之') {
-        final next = _p + 1 < tokens.length ? tokens[_p + 1] : null;
-        if (next != null && next.type == TokType.number) {
-          _p += 2;
-          if (_isOp('%')) _p++;
-          return PercentNode(NumberNode(next.num!));
-        }
+      if (w == '百分之' && _numberLength(_p + 1) > 0) {
+        return PercentNode(_takePercentAmount()!);
       }
 
       if (_funcNames.contains(lower) || _looksLikeCall(w)) {
@@ -689,32 +680,21 @@ class Parser {
   bool _numberFollows() {
     final n = _p + 1 < tokens.length ? tokens[_p + 1] : null;
     return n != null &&
-        (n.type == TokType.number ||
+        (_numberLength(_p + 1) > 0 ||
             n.type == TokType.lparen ||
             (n.type == TokType.op && (n.text == '-' || n.text == '+')));
   }
 
   /// `5%` or `百分之5` standing where a percent amount is required.
   /// Returns the bare number (PercentOfNode divides by 100). Null if the
-  /// following tokens are not a percent, and consumes nothing in that case
-  /// only when the caller restores the cursor — this method itself advances
-  /// only on success.
+  /// following tokens are not a percent, and consumes nothing in that case.
   Node? _takePercentAmount() {
-    final c = cur;
-    if (c == null) return null;
-    if (c.type == TokType.word && c.text == '百分之') {
-      final n = _p + 1 < tokens.length ? tokens[_p + 1] : null;
-      if (n == null || n.type != TokType.number) return null;
-      _p += 2;
-      if (_isOp('%')) _p++;
-      return NumberNode(n.num!);
-    }
-    if (c.type == TokType.number) {
-      final n = _p + 1 < tokens.length ? tokens[_p + 1] : null;
-      if (n == null || n.type != TokType.op || n.text != '%') return null;
-      _p += 2;
-      return NumberNode(c.num!);
-    }
+    final start = _p;
+    final prefix = cur?.text == '百分之';
+    if (prefix) _p++;
+    final amount = _takeNumber();
+    if (amount != null && (_matchOp('%') || prefix)) return amount;
+    _p = start;
     return null;
   }
 
@@ -737,7 +717,7 @@ class Parser {
     } else {
       // prefix functions: "sqrt 16", "round 3.14159 2", "min 3 5 7"
       args.add(_unary());
-      while (cur?.type == TokType.number) {
+      while (_numberLength(_p) > 0) {
         args.add(_unary());
       }
     }
@@ -801,8 +781,6 @@ class Parser {
     };
     return aliases[w];
   }
-
-  double _currencyScale(double v, String? code) => v;
 
   // ---- entry points used by the engine -------------------------------------
 
