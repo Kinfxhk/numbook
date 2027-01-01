@@ -25,7 +25,9 @@ class VarNode extends Node {
 
 class LineRefNode extends Node {
   final int? line; // one-based, or null for prev
-  const LineRefNode(this.line);
+  final double scale;
+  final Unit? unit;
+  const LineRefNode(this.line, this.scale, this.unit);
 }
 
 class PercentNode extends Node {
@@ -576,9 +578,22 @@ class Parser {
       return MoneyNode(_currencyScale(numTok.num!, code), code);
     }
 
-    if (c.type == TokType.number) {
+    // A numeric reference can take the same scale and unit as a literal.
+    final word = c.type == TokType.word ? c.text.toLowerCase() : null;
+    int? line;
+    if ((word == 'line' || word == 'ln') && _p + 1 < tokens.length) {
+      final next = tokens[_p + 1];
+      if (next.type == TokType.number &&
+          next.pos > c.pos + c.text.length &&
+          RegExp(r'^\d+$').hasMatch(next.text)) {
+        line = int.tryParse(next.text) ?? 0;
+        _p++;
+      }
+    }
+    final reference = word == 'prev' || line != null;
+    if (c.type == TokType.number || reference) {
       _p++;
-      var value = c.num!;
+      var value = c.num ?? 1.0;
       // "1.5 million", "200 thousand", "3 萬": a word that scales the number,
       // and must be read before the unit grab turns it into one.
       final scaleWord = cur;
@@ -597,6 +612,7 @@ class Parser {
           const {'mod', 'modulo', '餘', '余'}.contains(peek.text.toLowerCase());
       // currency word before number: "USD 100"
       var unit = isMod ? null : _readUnit(allowDynamic: true);
+      if (reference) return _percentSuffix(LineRefNode(line, value, unit));
       if (unit == null) {
         final next = cur;
         if (next != null && next.type == TokType.word) {
@@ -615,20 +631,6 @@ class Parser {
     if (c.type == TokType.word) {
       final w = c.text;
       final lower = w.toLowerCase();
-
-      if (lower == 'prev') {
-        _p++;
-        return _percentSuffix(const LineRefNode(null));
-      }
-      if ((lower == 'line' || lower == 'ln') && _p + 1 < tokens.length) {
-        final next = tokens[_p + 1];
-        if (next.type == TokType.number &&
-            next.pos > c.pos + w.length &&
-            RegExp(r'^\d+$').hasMatch(next.text)) {
-          _p += 2;
-          return _percentSuffix(LineRefNode(int.tryParse(next.text) ?? 0));
-        }
-      }
 
       // currency code as a prefix: "USD 100"
       if (lower.length == 3 && _isCurrencyCode(lower)) {

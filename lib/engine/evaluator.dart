@@ -47,13 +47,16 @@ class Evaluator {
         return MoneyValue(value, currency);
       case VarNode(:final name):
         return _var(name);
-      case LineRefNode(:final line):
+      case LineRefNode(:final line, :final scale, :final unit):
         final value = line == null
             ? ctx.prev
             : line > 0 && line <= ctx.above.length
             ? ctx.above[line - 1]
             : null;
         if (value == null || value is ErrorValue) throw UnresolvedReference();
+        if (value is NumValue && value.unit == null) {
+          return eval(NumberNode(value.value * scale, unit));
+        }
         return value;
       case PercentNode(:final operand):
         final inner = eval(operand);
@@ -354,6 +357,10 @@ class Evaluator {
   }
 
   Value _call(String name, List<Value> args) {
+    for (final arg in args) {
+      if (arg is ErrorValue) return arg;
+    }
+
     double? n(int i) => args.length > i && args[i] is NumValue
         ? (args[i] as NumValue).value
         : null;

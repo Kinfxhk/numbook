@@ -522,6 +522,42 @@ void main() {
     expect(engine.evaluate(['8', 'ln 1']).last.display, '8');
   });
 
+  test('plain number references still accept units, currency and scale words', () {
+    final rows = engine.evaluate([
+      '2',
+      'prev kg',
+      'line 1 USD',
+      'line 1 million',
+      'line 1 apples',
+      'line 1 mod 2',
+      'line 2 in g',
+    ]);
+    expect(rows[1].display, '2 kg');
+    expect(rows[2].display, r'$2.00');
+    expect(rows[3].display, '2,000,000');
+    expect(rows[4].display, '2 apples');
+    expect(rows[5].display, '0');
+    expect(rows[6].display, '2,000 g');
+  });
+
+  test('a non-finite assignment cannot feed later calculations', () {
+    final rows = engine.evaluate([
+      'price = 1e999',
+      '1 / price',
+      'if price > 100 then 42 else 1',
+      'max(price, 5)',
+      'sin(price)',
+      'price = 2',
+      'price * 3',
+    ]);
+    expect(rows[0].engineError, isTrue);
+    expect(rows[1].display, isNull);
+    expect(rows[2].display, isNull);
+    expect(rows[3].error, 'non-finite result');
+    expect(rows[4].error, 'non-finite result');
+    expect(rows.last.display, '6');
+  });
+
   test('financial phrases parse the configured decimal and group marks', () {
     final eu = SheetEngine(format: NumberFormat.eu);
     const phrase = 'compound interest 1.000,50 at 10% for 1 year';

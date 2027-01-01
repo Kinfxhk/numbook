@@ -279,13 +279,16 @@ class SheetEngine {
   }
 
   // A non-finite answer would poison later totals and cannot be JSON-encoded.
-  bool _isFinite(Value? v) => switch (v) {
+  bool _isFinite(Value v) => switch (v) {
     NumValue(:final value) || MoneyValue(:final value) => value.isFinite,
     PercentValue(:final ratio) => ratio.isFinite,
     DurationValue(:final seconds) => seconds.isFinite,
     ListValue(:final items) => items.every(_isFinite),
     _ => true,
   };
+
+  Value _checked(Value v) =>
+      _isFinite(v) ? v : const ErrorValue('non-finite result');
 
   List<LineResult> _run(
     List<String> lines,
@@ -355,9 +358,7 @@ class SheetEngine {
           leafAt: leafAt,
           labels: labels,
         );
-        final value = _isFinite(result)
-            ? result
-            : const ErrorValue('non-finite result');
+        final value = result == null ? null : _checked(result);
         final lowerBody = normalizeMathSource(body).trim().toLowerCase();
         if (_subtotalWords.contains(lowerBody) && !vars.containsKey(lowerBody)) {
           subtotalStart = i + 1;
@@ -547,8 +548,8 @@ class SheetEngine {
           current: current,
         );
         if (v != null) {
-          vars[name] = v;
-          return v;
+          vars[name] = _checked(v);
+          return vars[name];
         }
       }
     }
