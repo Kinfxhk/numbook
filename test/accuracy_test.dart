@@ -46,6 +46,8 @@ void main() {
     expect(one('2h 30m + 45m'), '3 h 15 min');
     expect(one('3 hours 20 minutes in minutes'), '200 min');
     expect(one('1h - 20m'), '40 min');
+    expect(one('3h - 1h 30m'), '1 h 30 min');
+    expect(one('3h - 1h 30m + 10m'), '1 h 40 min');
   });
 
   test('a lone m stays metres, not minutes', () {
@@ -118,6 +120,15 @@ void main() {
     // The dashes inside the date used to win: "2026-01-01 + 2 weeks" was 2,026 weeks.
     expect(one('2026-01-01 + 2 weeks'), '15 January 2026');
     expect(one('2026-01-01 - 30 days'), '2 December 2025');
+  });
+
+  test('clock arithmetic displays the time and rejects invalid ISO times', () {
+    expect(one('now'), '31 October 2026 at 9:00 AM');
+    expect(one('now + 90 minutes'), '31 October 2026 at 10:30 AM');
+    expect(one('today + 5m'), '31 October 2026 at 12:05 AM');
+    expect(one('2026-11-01T15:45'), '1 November 2026 at 3:45 PM');
+    expect(one('2026-11-01 25:15'), isNull);
+    expect(one('2026-11-01T15:70'), isNull);
   });
 
   test('temperature converts exactly, and a sign belongs to the number', () {

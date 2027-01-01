@@ -511,6 +511,7 @@ class SheetEngine {
     // "Topstep: −$10,408.52" — a label in front of the value
     final label = RegExp(r'^([^:]{1,60}):\s*(.+)$').firstMatch(body);
     if (label != null &&
+        !RegExp(r'^\d{4}-\d{1,2}-\d{1,2}T\d{1,2}:').hasMatch(body) &&
         RegExp(r'[A-Za-z\u4e00-\u9fff]').hasMatch(label.group(1)!)) {
       final v = _parseValue(
         label.group(2)!.trim(),
@@ -1022,10 +1023,8 @@ class SheetEngine {
               : left.add(dur);
           return DateValue(
             signed,
-            hasTime:
-                body.contains(':') ||
-                body.toLowerCase().contains('am') ||
-                body.toLowerCase().contains('pm'),
+            hasTime: _hasClock(dateMath.group(1)!) ||
+                dur.inMilliseconds % Duration.millisecondsPerDay != 0,
           );
         }
       }
@@ -1055,10 +1054,7 @@ class SheetEngine {
     // bare date
     final bare = dates.parse(body);
     if (bare != null) {
-      return DateValue(
-        bare,
-        hasTime: RegExp(r'\d:\d|am|pm', caseSensitive: false).hasMatch(body),
-      );
+      return DateValue(bare, hasTime: _hasClock(body));
     }
 
     // A body that starts with a date-shaped number is a date, not arithmetic:
@@ -1084,6 +1080,10 @@ class SheetEngine {
     if (parts.length < 2) return null;
     return DateParser.zoneFor(parts.last);
   }
+
+  bool _hasClock(String text) =>
+      RegExp(r'\d:\d|\d\s*(?:am|pm)\b|\bnow\b', caseSensitive: false)
+          .hasMatch(text);
 
   Value? _parseValue(
     String src,
@@ -1844,8 +1844,8 @@ class SheetEngine {
       final n = double.tryParse(m.group(1)!);
       final unit = secondsOf(m.group(2)!);
       if (n == null || unit == null) return null;
+      // A sign covers the whole duration until the next explicit operator.
       total += sign * n * unit;
-      sign = 1;
     }
     return DurationValue(total);
   }
